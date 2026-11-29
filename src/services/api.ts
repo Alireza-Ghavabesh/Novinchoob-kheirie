@@ -771,7 +771,7 @@ export const api = {
   // File Upload
   uploadFile: async (
     file: File,
-    context?: { formId?: string; formSlug?: string; source?: string }
+    context?: { formId?: string; formSlug?: string; source?: string; fieldId?: string }
   ): Promise<{ url: string; name: string; size: number; mimeType: string }> => {
     const dataBase64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -789,6 +789,7 @@ export const api = {
         formId: context?.formId,
         formSlug: context?.formSlug,
         source: context?.source,
+        fieldId: context?.fieldId,
       }),
     });
     return parseJsonOrThrow(res, 'خطا در بارگذاری فایل');

@@ -47,6 +47,9 @@ export const FormFieldsEditor: React.FC<FormFieldsEditorProps> = ({
   const [newFieldMultiple, setNewFieldMultiple] = useState(false);
   const [newFieldEntityId, setNewFieldEntityId] = useState<string>(() => entities[0]?.id || '');
   const [newEntitySelectSource, setNewEntitySelectSource] = useState<'both' | 'catalog' | 'form_rows'>('both');
+  const [newFileMaxFiles, setNewFileMaxFiles] = useState<string>('');
+  const [newFileMaxSingleMB, setNewFileMaxSingleMB] = useState<string>('');
+  const [newFileMaxTotalMB, setNewFileMaxTotalMB] = useState<string>('');
   const [inlineOptionInputs, setInlineOptionInputs] = useState<Record<string, string>>({});
   const [localError, setLocalError] = useState('');
 
@@ -77,6 +80,27 @@ export const FormFieldsEditor: React.FC<FormFieldsEditorProps> = ({
       return;
     }
 
+    const parseOptPositive = (raw: string, integer = false): number | undefined => {
+      const trimmed = String(raw || '').trim();
+      if (!trimmed) return undefined;
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num <= 0) return undefined;
+      return integer ? Math.floor(num) : num;
+    };
+
+    const parsedMaxFiles = newFieldType === 'file' ? parseOptPositive(newFileMaxFiles, true) : undefined;
+    const parsedMaxSingle = newFieldType === 'file' ? parseOptPositive(newFileMaxSingleMB, false) : undefined;
+    const parsedMaxTotal = newFieldType === 'file' ? parseOptPositive(newFileMaxTotalMB, false) : undefined;
+
+    if (
+      parsedMaxSingle !== undefined &&
+      parsedMaxTotal !== undefined &&
+      parsedMaxTotal < parsedMaxSingle
+    ) {
+      setLocalError('حداکثر حجم مجموع فایل‌ها نباید کمتر از حداکثر حجم هر فایل باشد.');
+      return;
+    }
+
     const forceFull = newFieldType === 'section' || newFieldType === 'entity_list';
     const field: CustomFormField = {
       id: `cf_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
@@ -96,6 +120,9 @@ export const FormFieldsEditor: React.FC<FormFieldsEditorProps> = ({
           ? effectiveEntityId
           : undefined,
       entitySelectSource: newFieldType === 'entity_select' ? newEntitySelectSource : undefined,
+      maxFiles: parsedMaxFiles,
+      maxFileSizeMB: parsedMaxSingle,
+      maxTotalSizeMB: parsedMaxTotal,
       enabled: true,
     };
 
@@ -110,6 +137,9 @@ export const FormFieldsEditor: React.FC<FormFieldsEditorProps> = ({
     setNewFieldOptions([]);
     setNewFieldOptInput('');
     setNewFieldMultiple(false);
+    setNewFileMaxFiles('');
+    setNewFileMaxSingleMB('');
+    setNewFileMaxTotalMB('');
   };
 
   const updateField = (id: string, patch: Partial<CustomFormField>) => {
@@ -386,6 +416,67 @@ export const FormFieldsEditor: React.FC<FormFieldsEditorProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Optional File Constraints when new field is FILE */}
+        {newFieldType === 'file' && (
+          <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-indigo-950 text-[11px] flex items-center gap-1.5">
+                <Upload className="w-3.5 h-3.5 text-indigo-600" />
+                <span>تنظیمات محدودیت آپلود فایل (همه موارد کاملاً اختیاری هستند):</span>
+              </span>
+              <span className="text-[10px] text-indigo-700 font-semibold">
+                خالی گذاشتن هر مورد = بدون محدودیت
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  حداکثر تعداد فایل (اختیاری)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={newFileMaxFiles}
+                  onChange={(e) => setNewFileMaxFiles(e.target.value)}
+                  placeholder="مثلاً ۳ (خالی = نامحدود)"
+                  className="w-full px-3 py-1.5 rounded-lg border border-indigo-200 bg-white outline-none focus:ring-2 focus:ring-indigo-500 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  حداکثر حجم هر فایل / MB (اختیاری)
+                </label>
+                <input
+                  type="number"
+                  min={0.1}
+                  max={25}
+                  step={0.5}
+                  value={newFileMaxSingleMB}
+                  onChange={(e) => setNewFileMaxSingleMB(e.target.value)}
+                  placeholder="مثلاً ۲ (خالی = آزاد)"
+                  className="w-full px-3 py-1.5 rounded-lg border border-indigo-200 bg-white outline-none focus:ring-2 focus:ring-indigo-500 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  حداکثر حجم مجموع فایل‌ها / MB (اختیاری)
+                </label>
+                <input
+                  type="number"
+                  min={0.1}
+                  max={100}
+                  step={0.5}
+                  value={newFileMaxTotalMB}
+                  onChange={(e) => setNewFileMaxTotalMB(e.target.value)}
+                  placeholder="مثلاً ۱۰ (خالی = نامحدود)"
+                  className="w-full px-3 py-1.5 rounded-lg border border-indigo-200 bg-white outline-none focus:ring-2 focus:ring-indigo-500 text-xs"
+                />
+              </div>
+            </div>
           </div>
         )}
 
@@ -693,6 +784,83 @@ export const FormFieldsEditor: React.FC<FormFieldsEditorProps> = ({
                     />
                   </div>
                 </div>
+
+                {field.type === 'file' && (
+                  <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-indigo-950">
+                        کنترل محدودیت‌های آپلود فایل (اختیاری):
+                      </span>
+                      <span className="text-[10px] text-indigo-700">
+                        خالی گذاشتن هر فیلد به معنای بدون محدودیت است
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          حداکثر تعداد فایل (اختیاری)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={field.maxFiles ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            const n = raw ? Math.floor(Number(raw)) : undefined;
+                            updateField(field.id, {
+                              maxFiles: n && Number.isFinite(n) && n > 0 ? n : undefined,
+                            });
+                          }}
+                          placeholder="نامحدود"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white outline-none focus:ring-2 focus:ring-indigo-500 text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          حداکثر حجم هر فایل - مگابایت (اختیاری)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.1}
+                          max={25}
+                          step={0.5}
+                          value={field.maxFileSizeMB ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            const n = raw ? Number(raw) : undefined;
+                            updateField(field.id, {
+                              maxFileSizeMB: n && Number.isFinite(n) && n > 0 ? n : undefined,
+                            });
+                          }}
+                          placeholder="آزاد (تا سقف سرور)"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white outline-none focus:ring-2 focus:ring-indigo-500 text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          حداکثر حجم مجموع فایل‌ها - مگابایت (اختیاری)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.1}
+                          max={100}
+                          step={0.5}
+                          value={field.maxTotalSizeMB ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            const n = raw ? Number(raw) : undefined;
+                            updateField(field.id, {
+                              maxTotalSizeMB: n && Number.isFinite(n) && n > 0 ? n : undefined,
+                            });
+                          }}
+                          placeholder="نامحدود"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white outline-none focus:ring-2 focus:ring-indigo-500 text-[11px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {field.type === 'select' && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">

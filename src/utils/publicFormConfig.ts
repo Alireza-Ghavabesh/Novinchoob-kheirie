@@ -49,6 +49,9 @@ export interface CustomFormField {
   multiple?: boolean;
   entityId?: string;
   entitySelectSource?: 'both' | 'catalog' | 'form_rows';
+  maxFiles?: number;
+  maxFileSizeMB?: number;
+  maxTotalSizeMB?: number;
   enabled?: boolean;
 }
 
@@ -122,6 +125,13 @@ export interface PublicFormSchema {
   customFields: CustomFormField[];
 }
 
+export interface SubmittedFileItem {
+  fileUrl: string;
+  fileName?: string;
+  fileSize?: number;
+  mimeType?: string;
+}
+
 export interface SubmittedCustomFieldValue {
   id: string;
   label: string;
@@ -131,6 +141,7 @@ export interface SubmittedCustomFieldValue {
   fileName?: string;
   fileSize?: number;
   mimeType?: string;
+  files?: SubmittedFileItem[];
   entityId?: string;
   entityName?: string;
   items?: Array<Record<string, string>>;
@@ -342,6 +353,24 @@ export function parseCustomFormFieldsList(raw: any): CustomFormField[] {
         f.entitySelectSource === 'catalog' || f.entitySelectSource === 'form_rows'
           ? f.entitySelectSource
           : 'both',
+      maxFiles:
+        f.type === 'file' && typeof f.maxFiles === 'number' && Number.isFinite(f.maxFiles) && f.maxFiles > 0
+          ? Math.floor(f.maxFiles)
+          : undefined,
+      maxFileSizeMB:
+        f.type === 'file' &&
+        typeof f.maxFileSizeMB === 'number' &&
+        Number.isFinite(f.maxFileSizeMB) &&
+        f.maxFileSizeMB > 0
+          ? Number(f.maxFileSizeMB)
+          : undefined,
+      maxTotalSizeMB:
+        f.type === 'file' &&
+        typeof f.maxTotalSizeMB === 'number' &&
+        Number.isFinite(f.maxTotalSizeMB) &&
+        f.maxTotalSizeMB > 0
+          ? Number(f.maxTotalSizeMB)
+          : undefined,
       enabled: f.enabled !== false,
     }));
 }
@@ -661,6 +690,26 @@ export function formatEntityRowSummary(row: Record<string, string>, idx?: number
     .map(([k, v]) => `${k}: ${v}`);
   const prefix = typeof idx === 'number' ? `ردیف ${idx + 1}: ` : '';
   return `${prefix}${parts.join(' | ')}`;
+}
+
+export function getSubmittedFiles(
+  item?: Partial<SubmittedCustomFieldValue> | null
+): SubmittedFileItem[] {
+  if (!item) return [];
+  if (Array.isArray(item.files) && item.files.length > 0) {
+    return item.files.filter((f): f is SubmittedFileItem => Boolean(f && f.fileUrl));
+  }
+  if (item.fileUrl) {
+    return [
+      {
+        fileUrl: item.fileUrl,
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        mimeType: item.mimeType,
+      },
+    ];
+  }
+  return [];
 }
 
 export function formatBytesCompact(bytes?: number): string {

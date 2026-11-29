@@ -26,6 +26,7 @@ import {
   parseRegistrationFormIds,
   ProjectRuleEvent,
 } from './src/utils/projectConditions.ts';
+import { parseProgramFormSchema } from './src/utils/programFormConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -706,28 +707,62 @@ const BLOCKED_UPLOAD_EXTENSIONS = new Set([
 
 app.post('/api/uploads', async (req, res) => {
   try {
-    const { fileName, mimeType, dataBase64, formId, formSlug, source } = req.body || {};
+    const { fileName, mimeType, dataBase64, formId, formSlug, source, fieldId } = req.body || {};
     if (!fileName || !dataBase64) {
       return res.status(400).json({ error: 'اطلاعات فایل ارسالی ناقص است.' });
     }
 
     let maxFileSizeMB = 5;
+    let matchedField: any = null;
+    let matchedFormMaxMB: number | null = null;
+
     if (formId || formSlug) {
       const form = await prisma.customForm.findFirst({
         where: formId ? { id: String(formId) } : { slug: String(formSlug).trim().toLowerCase() },
-        select: { maxFileSizeMB: true },
+        select: { maxFileSizeMB: true, fields: true },
       });
       if (form?.maxFileSizeMB && form.maxFileSizeMB > 0) {
-        maxFileSizeMB = form.maxFileSizeMB;
+        matchedFormMaxMB = form.maxFileSizeMB;
+      }
+      if (fieldId && form?.fields) {
+        const fieldsList = safeJsonParseArray(form.fields);
+        matchedField = fieldsList.find((f: any) => f && f.id === String(fieldId)) || null;
       }
     } else if (source === 'public_form') {
       const conf = await prisma.appConfig.findUnique({ where: { id: 1 } });
       const parsedPublic = parsePublicFormSchema(conf?.publicFormConfig);
       if (parsedPublic.maxFileSizeMB && parsedPublic.maxFileSizeMB > 0) {
-        maxFileSizeMB = parsedPublic.maxFileSizeMB;
+        matchedFormMaxMB = parsedPublic.maxFileSizeMB;
+      }
+      if (fieldId && Array.isArray(parsedPublic.customFields)) {
+        matchedField = parsedPublic.customFields.find((f: any) => f && f.id === String(fieldId)) || null;
+      }
+    } else if (source === 'program_custom_field') {
+      const conf = await prisma.appConfig.findUnique({ where: { id: 1 } });
+      const parsedProg = parseProgramFormSchema(conf?.programFormConfig);
+      if (parsedProg.maxFileSizeMB && parsedProg.maxFileSizeMB > 0) {
+        matchedFormMaxMB = parsedProg.maxFileSizeMB;
+      }
+      if (fieldId && Array.isArray(parsedProg.customFields)) {
+        matchedField = parsedProg.customFields.find((f: any) => f && f.id === String(fieldId)) || null;
       }
     }
-    maxFileSizeMB = Math.min(25, Math.max(1, Math.round(maxFileSizeMB)));
+
+    if (matchedField && matchedField.type === 'file') {
+      const fieldSingle = Number(matchedField.maxFileSizeMB);
+      const fieldTotal = Number(matchedField.maxTotalSizeMB);
+      if (Number.isFinite(fieldSingle) && fieldSingle > 0) {
+        maxFileSizeMB = fieldSingle;
+      } else if (Number.isFinite(fieldTotal) && fieldTotal > 0) {
+        maxFileSizeMB = fieldTotal;
+      } else {
+        maxFileSizeMB = 25;
+      }
+    } else if (matchedFormMaxMB && matchedFormMaxMB > 0) {
+      maxFileSizeMB = matchedFormMaxMB;
+    }
+
+    maxFileSizeMB = Math.min(25, Math.max(0.05, maxFileSizeMB));
 
     const rawBase64 = String(dataBase64).includes(',')
       ? String(dataBase64).split(',')[1]
@@ -738,11 +773,11 @@ app.post('/api/uploads', async (req, res) => {
       return res.status(400).json({ error: 'فایل انتخاب‌شده خالی یا نامعتبر است.' });
     }
 
-    const maxBytes = maxFileSizeMB * 1024 * 1024;
+    const maxBytes = Math.round(maxFileSizeMB * 1024 * 1024);
     if (buffer.length > maxBytes) {
       const actualMb = (buffer.length / (1024 * 1024)).toFixed(2);
       return res.status(413).json({
-        error: `حجم فایل (${actualMb} مگابایت) بیشتر از سقف مجاز این فرم (${maxFileSizeMB} مگابایت) است.`,
+        error: `حجم فایل (${actualMb} مگابایت) بیشتر از سقف مجاز (${maxFileSizeMB} مگابایت) است.`,
       });
     }
 

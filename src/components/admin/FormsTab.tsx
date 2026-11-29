@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ClipboardList,
   Layers,
@@ -43,6 +44,7 @@ import {
   createPublicRequestFormTemplateFields,
   formatBytesCompact,
   formatEntityRowSummary,
+  getSubmittedFiles,
   parseCustomFormSmsRules,
   parsePublicFormSchema,
 } from '../../utils/publicFormConfig';
@@ -447,8 +449,11 @@ export const FormsTab: React.FC<FormsTabProps> = ({
               .join(' // ');
             return `${item.label}: [${subRows}]`;
           }
-          if (item.type === 'file' && item.fileUrl) {
-            return `${item.label}: ${item.fileName || item.value} (${item.fileUrl})`;
+          if (item.type === 'file') {
+            const files = getSubmittedFiles(item);
+            if (files.length > 0) {
+              return `${item.label}: ${files.map((f) => `${f.fileName || 'فایل'} (${f.fileUrl})`).join(' | ')}`;
+            }
           }
           return `${item.label}: ${item.value}`;
         })
@@ -980,27 +985,29 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       )}
 
       {/* Form Builder Modal */}
-      {showEditor && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-4xl w-full p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <ClipboardList className="w-5 h-5 text-emerald-600" />
-                <h3 className="font-bold text-base text-slate-900">
-                  {editingFormId ? 'ویرایش فرم و فیلدهای صفحه اختصاصی' : 'ساخت فرم و صفحه جدید'}
-                </h3>
+      {showEditor &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl max-w-4xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2">
+                  <ClipboardList className="w-5 h-5 text-emerald-600" />
+                  <h3 className="font-bold text-base text-slate-900">
+                    {editingFormId ? 'ویرایش فرم و فیلدهای صفحه اختصاصی' : 'ساخت فرم و صفحه جدید'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEditor(false);
+                    resetEditor();
+                  }}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowEditor(false);
-                  resetEditor();
-                }}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-5">
 
             {errorMsg && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2">
@@ -1214,15 +1221,18 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Submissions Viewer Modal */}
-      {viewingForm && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-4xl w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+      {viewingForm &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl max-w-4xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
               <div>
                 <h3 className="font-bold text-base text-slate-900">
                   پاسخ‌های ثبت‌شده: {viewingForm.title}
@@ -1253,6 +1263,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 </button>
               </div>
             </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-4">
 
             {subsLoading ? (
               <div className="py-10 text-center text-xs text-slate-500">در حال دریافت پاسخ‌ها...</div>
@@ -1358,12 +1369,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
 
                       <div className="space-y-2.5 max-h-[38vh] overflow-y-auto pr-1">
                         {(selectedSub.data || []).map((item, idx) => {
-                          const isImgFile =
-                            item.type === 'file' &&
-                            Boolean(
-                              item.mimeType?.startsWith('image/') ||
-                                /\.(jpg|jpeg|png|gif|webp)$/i.test(item.fileName || item.value || '')
-                            );
+                          const files = item.type === 'file' ? getSubmittedFiles(item) : [];
                           return (
                             <div
                               key={`${item.id}-${idx}`}
@@ -1394,40 +1400,53 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                                     ))}
                                   </div>
                                 )
-                              ) : item.type === 'file' && item.fileUrl ? (
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2 rounded-lg bg-indigo-50/60 border border-indigo-200">
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    {isImgFile ? (
-                                      <img
-                                        src={item.fileUrl}
-                                        alt={item.fileName || item.label}
-                                        className="w-12 h-12 rounded-lg object-cover border border-indigo-200 bg-white shrink-0"
-                                      />
-                                    ) : (
-                                      <div className="w-10 h-10 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                                        <FileText className="w-5 h-5" />
+                              ) : item.type === 'file' && files.length > 0 ? (
+                                <div className="space-y-2">
+                                  {files.map((f, fIdx) => {
+                                    const isImgFile = Boolean(
+                                      f.mimeType?.startsWith('image/') ||
+                                        /\.(jpg|jpeg|png|gif|webp)$/i.test(f.fileName || '')
+                                    );
+                                    return (
+                                      <div
+                                        key={`${f.fileUrl}-${fIdx}`}
+                                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2 rounded-lg bg-indigo-50/60 border border-indigo-200"
+                                      >
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                          {isImgFile ? (
+                                            <img
+                                              src={f.fileUrl}
+                                              alt={f.fileName || item.label}
+                                              className="w-12 h-12 rounded-lg object-cover border border-indigo-200 bg-white shrink-0"
+                                            />
+                                          ) : (
+                                            <div className="w-10 h-10 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                                              <FileText className="w-5 h-5" />
+                                            </div>
+                                          )}
+                                          <div className="min-w-0">
+                                            <span className="font-bold text-slate-900 block truncate">
+                                              {f.fileName || 'فایل پیوست'}
+                                            </span>
+                                            {f.fileSize ? (
+                                              <span className="text-[10px] text-slate-500">
+                                                {formatBytesCompact(f.fileSize)}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                        </div>
+                                        <a
+                                          href={f.fileUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
+                                        >
+                                          <ExternalLink className="w-3.5 h-3.5" />
+                                          <span>مشاهده / دانلود</span>
+                                        </a>
                                       </div>
-                                    )}
-                                    <div className="min-w-0">
-                                      <span className="font-bold text-slate-900 block truncate">
-                                        {item.fileName || item.value || 'فایل پیوست'}
-                                      </span>
-                                      {item.fileSize && (
-                                        <span className="text-[10px] text-slate-500">
-                                          {formatBytesCompact(item.fileSize)}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                  <a
-                                    href={item.fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                    <span>مشاهده / دانلود</span>
-                                  </a>
+                                    );
+                                  })}
                                 </div>
                               ) : (
                                 <span className="font-bold text-slate-900 whitespace-pre-wrap">
@@ -1629,9 +1648,11 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -15,7 +15,9 @@ import {
 } from '../../utils/persian';
 import {
   EntityDefinition,
+  formatBytesCompact,
   formatEntityRowSummary,
+  getSubmittedFiles,
   parsePublicFormSchema,
   parseSubmittedCustomFields,
 } from '../../utils/publicFormConfig';
@@ -516,8 +518,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             const subRows = cf.items.map((it, idx) => formatEntityRowSummary(it, idx)).join(' // ');
             return `${cf.label}: [${subRows}]`;
           }
-          if (cf.type === 'file' && cf.fileUrl) {
-            return `${cf.label}: ${cf.fileName || cf.value} (${cf.fileUrl})`;
+          if (cf.type === 'file') {
+            const files = getSubmittedFiles(cf);
+            if (files.length > 0) {
+              return `${cf.label}: ${files.map((f) => `${f.fileName || 'فایل'} (${f.fileUrl})`).join(' | ')}`;
+            }
           }
           return `${cf.label}: ${cf.value}`;
         })
@@ -949,8 +954,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       {/* Approval Modal */}
       {approveModalReq && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[88vh] overflow-y-auto">
             <div className="flex items-center gap-2 text-emerald-800 border-b border-slate-100 pb-3">
               <CheckCircle className="w-6 h-6 text-emerald-600" />
               <div>
@@ -1027,8 +1032,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       {/* Needs Info Modal */}
       {needsInfoReq && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[88vh] overflow-y-auto">
             <div className="flex items-center gap-2 text-blue-800 border-b border-slate-100 pb-3">
               <AlertTriangle className="w-6 h-6 text-blue-600" />
               <div>
@@ -1165,8 +1170,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       {/* Direct Beneficiary Message & Notification Modal */}
       {notifyReq && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in my-auto max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[88vh] overflow-y-auto">
             <div className="flex items-center gap-2.5 text-amber-900 border-b border-slate-100 pb-3">
               <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                 <Bell className="w-5 h-5" />
@@ -1367,8 +1372,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       {/* Details & Printable Voucher Modal */}
       {viewDetailsReq && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-8 shadow-2xl space-y-6 animate-in fade-in printable-area">
+        <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden printable-area">
+            <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6">
             {/* Header Voucher */}
             <div className="border-b-2 border-slate-800 pb-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -1470,8 +1476,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                       اطلاعات تکمیلی و موجودیت‌های ثبت‌شده در فرم
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      {customItems.map((item) =>
-                        item.type === 'entity_list' && Array.isArray(item.items) ? (
+                      {customItems.map((item) => {
+                        const files = item.type === 'file' ? getSubmittedFiles(item) : [];
+                        return item.type === 'entity_list' && Array.isArray(item.items) ? (
                           <div
                             key={item.id}
                             className="sm:col-span-2 bg-white p-3 rounded-xl border border-emerald-200 space-y-2"
@@ -1504,23 +1511,42 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                               </div>
                             )}
                           </div>
-                        ) : item.type === 'file' && item.fileUrl ? (
-                          <div key={item.id} className="bg-white p-2.5 rounded-xl border border-indigo-200 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="text-slate-500 block text-[11px] mb-0.5">{item.label}:</span>
-                              <span className="font-bold text-slate-900 truncate block">
-                                {item.fileName || item.value || 'فایل پیوست'}
-                              </span>
+                        ) : item.type === 'file' && files.length > 0 ? (
+                          <div
+                            key={item.id}
+                            className={`bg-white p-2.5 rounded-xl border border-indigo-200 space-y-2 ${
+                              files.length > 1 ? 'sm:col-span-2' : ''
+                            }`}
+                          >
+                            <span className="text-slate-500 block text-[11px]">{item.label}:</span>
+                            <div className="space-y-1.5">
+                              {files.map((f, fIdx) => (
+                                <div
+                                  key={`${f.fileUrl}-${fIdx}`}
+                                  className="flex items-center justify-between gap-2 bg-indigo-50/50 border border-indigo-100 px-2.5 py-1.5 rounded-lg"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-bold text-slate-900 truncate block">
+                                      {f.fileName || 'فایل پیوست'}
+                                    </span>
+                                    {f.fileSize ? (
+                                      <span className="text-[10px] text-slate-500">
+                                        {formatBytesCompact(f.fileSize)}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <a
+                                    href={f.fileUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>مشاهده</span>
+                                  </a>
+                                </div>
+                              ))}
                             </div>
-                            <a
-                              href={item.fileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold shrink-0"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>مشاهده</span>
-                            </a>
                           </div>
                         ) : (
                           <div key={item.id} className="bg-white p-2.5 rounded-xl border border-slate-200/80">
@@ -1529,8 +1555,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                               {item.value || '-'}
                             </span>
                           </div>
-                        )
-                      )}
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -1594,14 +1620,15 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 </button>
               </div>
             </div>
+            </div>
           </div>
         </div>
       )}
 
       {/* Manual Request Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[88vh] overflow-y-auto">
             <h3 className="font-bold text-base text-slate-900 border-b border-slate-100 pb-3">
               ثبت دستی پرونده مددجوی جدید
             </h3>

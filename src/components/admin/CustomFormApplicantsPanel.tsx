@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Filter,
@@ -33,6 +34,7 @@ import {
   SubmittedCustomFieldValue,
   formatBytesCompact,
   formatEntityRowSummary,
+  getSubmittedFiles,
 } from '../../utils/publicFormConfig';
 import { api } from '../../services/api';
 import { toPersianDigits } from '../../utils/persian';
@@ -96,7 +98,8 @@ function extractKeyApplicantInfo(sub: CustomFormSubmission) {
   for (const f of fields) {
     if (!f || usedIds.has(f.id)) continue;
     if (f.type === 'file') {
-      if (f.fileUrl || f.fileName) extraFileCount++;
+      const files = getSubmittedFiles(f);
+      if (files.length > 0) extraFileCount += files.length;
       continue;
     }
     if (f.type === 'entity_list') {
@@ -401,8 +404,11 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
             const subRows = item.items.map((r, idx) => formatEntityRowSummary(r, idx)).join(' // ');
             return `${item.label}: [${subRows}]`;
           }
-          if (item.type === 'file' && item.fileUrl) {
-            return `${item.label}: ${item.fileName || item.value} (${item.fileUrl})`;
+          if (item.type === 'file') {
+            const files = getSubmittedFiles(item);
+            if (files.length > 0) {
+              return `${item.label}: ${files.map((f) => `${f.fileName || 'فایل'} (${f.fileUrl})`).join(' | ')}`;
+            }
           }
           return `${item.label}: ${item.value}`;
         })
@@ -605,7 +611,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                         </div>
                         <div className="text-slate-500 text-[11px] flex flex-wrap items-center gap-2 mt-1">
                           {info.applicantPhone && (
-                            <span className="font-mono dir-ltr">
+                            <span dir="ltr" className="font-mono">
                               {toPersianDigits(info.applicantPhone)}
                             </span>
                           )}
@@ -714,106 +720,135 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       </div>
 
       {/* Full Details & Review Modal */}
-      {selectedSub && selectedInfo && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="font-extrabold text-base text-slate-900">
-                    پرونده متقاضی: {selectedInfo.applicantName}
-                  </h3>
-                  <span className="font-mono text-xs font-bold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-lg">
-                    {selectedSub.trackingCode}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  فرم: <strong className="text-slate-700">{form.title}</strong> • ثبت:{' '}
-                  {new Date(selectedSub.createdAt).toLocaleString('fa-IR')}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedSub(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {selectedSub.beneficiary && (
-              <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-900">
-                <div className="flex items-center gap-2 font-bold">
-                  <UserCheck className="w-4 h-4 text-teal-700" />
-                  <span>حساب کاربری مددجو: {selectedSub.beneficiary.fullName}</span>
-                </div>
-                <span className="font-mono dir-ltr font-bold">{selectedSub.beneficiary.phone}</span>
-              </div>
-            )}
-
-            {/* All Submitted Fields */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              {(selectedSub.data || []).map((item, idx) => (
-                <div
-                  key={`${item.id}-${idx}`}
-                  className={`p-3 rounded-xl bg-slate-50 border border-slate-200 ${
-                    item.type === 'textarea' || item.type === 'entity_list' || item.type === 'file'
-                      ? 'sm:col-span-2'
-                      : ''
-                  }`}
-                >
-                  <span className="text-[11px] font-semibold text-slate-500 block mb-1">
-                    {item.label}
-                  </span>
-
-                  {item.type === 'entity_list' && Array.isArray(item.items) ? (
-                    item.items.length === 0 ? (
-                      <span className="text-slate-400">موردی ثبت نشده</span>
-                    ) : (
-                      <div className="space-y-1.5 mt-1">
-                        {item.items.map((row, rIdx) => (
-                          <div
-                            key={rIdx}
-                            className="p-2 rounded-lg bg-white border border-slate-200 text-slate-800 font-medium"
-                          >
-                            {formatEntityRowSummary(row, rIdx)}
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  ) : item.type === 'file' && item.fileUrl ? (
-                    <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 p-2 rounded-lg">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
-                        <div className="min-w-0">
-                          <span className="font-bold text-slate-900 block truncate">
-                            {item.fileName || item.value || 'فایل پیوست'}
-                          </span>
-                          {item.fileSize && (
-                            <span className="text-[10px] text-slate-500">
-                              {formatBytesCompact(item.fileSize)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <a
-                        href={item.fileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>مشاهده / دانلود</span>
-                      </a>
-                    </div>
-                  ) : (
-                    <span className="font-bold text-slate-900 whitespace-pre-wrap">
-                      {item.value || '-'}
+      {selectedSub &&
+        selectedInfo &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl max-w-3xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 bg-white flex items-start justify-between gap-3 shrink-0">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-extrabold text-base text-slate-900">
+                      پرونده متقاضی: {selectedInfo.applicantName}
+                    </h3>
+                    <span className="font-mono text-xs font-bold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-lg">
+                      {selectedSub.trackingCode}
                     </span>
-                  )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    فرم: <strong className="text-slate-700">{form.title}</strong> • ثبت:{' '}
+                    {new Date(selectedSub.createdAt).toLocaleString('fa-IR')}
+                  </p>
                 </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSub(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+                {selectedSub.beneficiary && (
+                  <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-900">
+                    <div className="flex items-center gap-2 font-bold">
+                      <UserCheck className="w-4 h-4 text-teal-700" />
+                      <span>حساب کاربری مددجو: {selectedSub.beneficiary.fullName}</span>
+                    </div>
+                    <span dir="ltr" className="font-mono font-bold">
+                      {toPersianDigits(selectedSub.beneficiary.phone)}
+                    </span>
+                  </div>
+                )}
+
+                {/* All Submitted Fields */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {(selectedSub.data || []).map((item, idx) => {
+                    const files = item.type === 'file' ? getSubmittedFiles(item) : [];
+                    return (
+                      <div
+                        key={`${item.id}-${idx}`}
+                        className={`p-3 rounded-xl bg-slate-50 border border-slate-200 ${
+                          item.type === 'textarea' || item.type === 'entity_list' || item.type === 'file'
+                            ? 'sm:col-span-2'
+                            : ''
+                        }`}
+                      >
+                        <span className="text-[11px] font-semibold text-slate-500 block mb-1">
+                          {item.label}
+                        </span>
+
+                        {item.type === 'entity_list' && Array.isArray(item.items) ? (
+                          item.items.length === 0 ? (
+                            <span className="text-slate-400">موردی ثبت نشده</span>
+                          ) : (
+                            <div className="space-y-1.5 mt-1">
+                              {item.items.map((row, rIdx) => (
+                                <div
+                                  key={rIdx}
+                                  className="p-2 rounded-lg bg-white border border-slate-200 text-slate-800 font-medium"
+                                >
+                                  {formatEntityRowSummary(row, rIdx)}
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        ) : item.type === 'file' && files.length > 0 ? (
+                          <div className="space-y-2 mt-1">
+                            {files.map((f, fIdx) => {
+                              const isImg = Boolean(
+                                f.mimeType?.startsWith('image/') ||
+                                  /\.(jpg|jpeg|png|gif|webp)$/i.test(f.fileName || '')
+                              );
+                              return (
+                                <div
+                                  key={`${f.fileUrl}-${fIdx}`}
+                                  className="flex items-center justify-between gap-2 bg-white border border-slate-200 p-2 rounded-lg"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {isImg ? (
+                                      <img
+                                        src={f.fileUrl}
+                                        alt={f.fileName || item.label}
+                                        className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                                      />
+                                    ) : (
+                                      <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                                    )}
+                                    <div className="min-w-0">
+                                      <span className="font-bold text-slate-900 block truncate">
+                                        {f.fileName || 'فایل پیوست'}
+                                      </span>
+                                      {f.fileSize ? (
+                                        <span className="text-[10px] text-slate-500">
+                                          {formatBytesCompact(f.fileSize)}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                  <a
+                                    href={f.fileUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>مشاهده / دانلود</span>
+                                  </a>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <span className="font-bold text-slate-900 whitespace-pre-wrap">
+                            {item.value || '-'}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
 
             {/* Review & Notification Controls */}
             {(canDecide || canNotifyAny) && (
@@ -1006,40 +1041,45 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Quick Direct Notify Modal */}
-      {notifySub && notifyInfo && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                  <Bell className="w-5 h-5" />
+      {notifySub &&
+        notifyInfo &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <Bell className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-sm text-slate-900">ارسال پیام و اعلان به مددجو</h3>
+                    <p className="text-[11px] text-slate-500">
+                      {notifyInfo.applicantName} • <span className="font-mono">{notifySub.trackingCode}</span>
+                      {notifyInfo.applicantPhone && (
+                        <>
+                          {' '}
+                          • <span dir="ltr" className="font-mono">{toPersianDigits(notifyInfo.applicantPhone)}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-extrabold text-sm text-slate-900">ارسال پیام و اعلان به مددجو</h3>
-                  <p className="text-[11px] text-slate-500">
-                    {notifyInfo.applicantName} • <span className="font-mono">{notifySub.trackingCode}</span>
-                    {notifyInfo.applicantPhone && (
-                      <>
-                        {' '}
-                        • <span className="font-mono dir-ltr">{notifyInfo.applicantPhone}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotifySub(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setNotifySub(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-4">
 
             <div className="space-y-3 text-xs">
               <div>
@@ -1195,9 +1235,11 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 <span>{notifySubmitting ? 'در حال ارسال...' : 'ارسال پیام به مددجو'}</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

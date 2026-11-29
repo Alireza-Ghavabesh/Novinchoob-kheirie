@@ -19,8 +19,10 @@ import {
   EntityDefinition,
   EntitySubField,
   SubmittedCustomFieldValue,
+  SubmittedFileItem,
   formatBytesCompact,
   formatEntityRowSummary,
+  getSubmittedFiles,
 } from '../utils/publicFormConfig';
 import { toEnglishDigits, toPersianDigits } from '../utils/persian';
 import { api } from '../services/api';
@@ -34,6 +36,16 @@ function normalizeMultiArray(rawVal: any): string[] {
   }
   if (typeof rawVal === 'string' && rawVal.trim()) {
     return [rawVal.trim()];
+  }
+  return [];
+}
+
+function normalizeUploadedFiles(rawVal: any): SubmittedFileItem[] {
+  if (Array.isArray(rawVal)) {
+    return rawVal.filter((f): f is SubmittedFileItem => Boolean(f && typeof f === 'object' && f.fileUrl));
+  }
+  if (rawVal && typeof rawVal === 'object' && rawVal.fileUrl) {
+    return [rawVal as SubmittedFileItem];
   }
   return [];
 }
@@ -55,23 +67,48 @@ export function validateAndExtractCustomFields(
     const rawVal = values[field.id];
 
     if (field.type === 'file') {
-      const fileObj =
-        rawVal && typeof rawVal === 'object' && rawVal.fileUrl
-          ? (rawVal as { fileUrl: string; fileName?: string; fileSize?: number; mimeType?: string })
-          : null;
-      if (field.required && !fileObj?.fileUrl) {
+      const filesList = normalizeUploadedFiles(rawVal);
+      if (field.required && filesList.length === 0) {
         return { error: `لطفاً فایل مربوط به «${field.label}» را بارگذاری نمایید.`, values: [] };
       }
-      if (fileObj?.fileUrl) {
+      if (field.maxFiles && field.maxFiles > 0 && filesList.length > field.maxFiles) {
+        return {
+          error: `تعداد فایل‌های آپلودشده در «${field.label}» نباید بیشتر از ${toPersianDigits(field.maxFiles)} فایل باشد.`,
+          values: [],
+        };
+      }
+      if (field.maxFileSizeMB && field.maxFileSizeMB > 0) {
+        const maxSingleBytes = field.maxFileSizeMB * 1024 * 1024;
+        const oversized = filesList.find((f) => (f.fileSize || 0) > maxSingleBytes);
+        if (oversized) {
+          return {
+            error: `حجم فایل «${oversized.fileName || 'پیوست'}» در «${field.label}» بیشتر از سقف ${toPersianDigits(field.maxFileSizeMB)} مگابایت است.`,
+            values: [],
+          };
+        }
+      }
+      const totalBytes = filesList.reduce((sum, f) => sum + (Number(f.fileSize) || 0), 0);
+      if (field.maxTotalSizeMB && field.maxTotalSizeMB > 0 && totalBytes > field.maxTotalSizeMB * 1024 * 1024) {
+        return {
+          error: `مجموع حجم فایل‌های «${field.label}» بیشتر از سقف مجاز (${toPersianDigits(field.maxTotalSizeMB)} مگابایت) است.`,
+          values: [],
+        };
+      }
+      if (filesList.length > 0) {
+        const primary = filesList[0];
         result.push({
           id: field.id,
           label: field.label,
           type: 'file',
-          value: fileObj.fileName || 'فایل پیوست‌شده',
-          fileUrl: fileObj.fileUrl,
-          fileName: fileObj.fileName,
-          fileSize: fileObj.fileSize,
-          mimeType: fileObj.mimeType,
+          value:
+            filesList.length === 1
+              ? primary.fileName || 'فایل پیوست‌شده'
+              : `${toPersianDigits(filesList.length)} فایل پیوست‌شده (${filesList.map((f) => f.fileName || 'فایل').join('، ')})`,
+          fileUrl: primary.fileUrl,
+          fileName: primary.fileName,
+          fileSize: totalBytes || primary.fileSize,
+          mimeType: primary.mimeType,
+          files: filesList,
         });
       }
     } else if (field.type === 'checkbox') {
@@ -322,13 +359,9 @@ export function hydrateValuesFromSubmission(
     if (field.type === 'checkbox') {
       map[field.id] = saved.value === 'بله' || saved.value === 'true';
     } else if (field.type === 'file') {
-      if (saved.fileUrl) {
-        map[field.id] = {
-          fileUrl: saved.fileUrl,
-          fileName: saved.fileName || saved.value,
-          fileSize: saved.fileSize,
-          mimeType: saved.mimeType,
-        };
+      const savedFiles = getSubmittedFiles(saved);
+      if (savedFiles.length > 0) {
+        map[field.id] = savedFiles;
       }
     } else if (field.type === 'select' || field.type === 'entity_select') {
       if (field.multiple) {
@@ -575,29 +608,75 @@ export const DynamicFieldRenderer: React.FC<DynamicFieldRendererProps> = ({
     onChange({ ...values, [fieldId]: val });
   };
 
-  const handleFileSelect = async (fieldId: string, file?: File | null) => {
-    if (!file) return;
+  const handleFilesSelect = async (
+    field: CustomFormField,
+    fileList: FileList | null,
+    replaceExisting = false
+  ) => {
+    if (!fileList || fileList.length === 0) return;
+    const fieldId = field.id;
     setFileUploadErrors((prev) => ({ ...prev, [fieldId]: '' }));
-    const limitMb = maxFileSizeMB > 0 ? maxFileSizeMB : 5;
-    const maxBytes = limitMb * 1024 * 1024;
-    if (file.size > maxBytes) {
-      const actualMb = (file.size / (1024 * 1024)).toFixed(2);
-      setFileUploadErrors((prev) => ({
-        ...prev,
-        [fieldId]: `حجم فایل انتخاب‌شده (${toPersianDigits(actualMb)} مگابایت) بیشتر از سقف مجاز این فرم (${toPersianDigits(limitMb)} مگابایت) است.`,
-      }));
-      return;
-    }
+
+    const currentFiles = replaceExisting ? [] : normalizeUploadedFiles(values[fieldId]);
+    const selectedFiles = Array.from(fileList);
+
+    const fieldMaxCount =
+      field.maxFiles && field.maxFiles > 0 ? field.maxFiles : undefined;
+    const fieldSingleMB =
+      field.maxFileSizeMB && field.maxFileSizeMB > 0 ? field.maxFileSizeMB : undefined;
+    const fieldTotalMB =
+      field.maxTotalSizeMB && field.maxTotalSizeMB > 0 ? field.maxTotalSizeMB : undefined;
+    const technicalCeilingMB = 25;
+
+    let runningFiles = [...currentFiles];
+    let runningTotalBytes = runningFiles.reduce((sum, item) => sum + (item.fileSize || 0), 0);
 
     setUploadingFieldId(fieldId);
     try {
-      const uploaded = await api.uploadFile(file, uploadContext);
-      setFieldValue(fieldId, {
-        fileUrl: uploaded.url,
-        fileName: uploaded.name,
-        fileSize: uploaded.size,
-        mimeType: uploaded.mimeType,
-      });
+      for (const file of selectedFiles) {
+        if (fieldMaxCount && runningFiles.length >= fieldMaxCount) {
+          setFileUploadErrors((prev) => ({
+            ...prev,
+            [fieldId]: `حداکثر تعداد فایل مجاز (${toPersianDigits(fieldMaxCount)} فایل) تکمیل شده است.`,
+          }));
+          break;
+        }
+
+        const effectiveSingleLimitMB = fieldSingleMB ?? technicalCeilingMB;
+        if (file.size > effectiveSingleLimitMB * 1024 * 1024) {
+          const actualMb = (file.size / (1024 * 1024)).toFixed(2);
+          setFileUploadErrors((prev) => ({
+            ...prev,
+            [fieldId]: `حجم فایل «${file.name}» (${toPersianDigits(actualMb)} مگابایت) بیشتر از سقف مجاز هر فایل (${toPersianDigits(effectiveSingleLimitMB)} مگابایت) است.`,
+          }));
+          continue;
+        }
+
+        if (fieldTotalMB && runningTotalBytes + file.size > fieldTotalMB * 1024 * 1024) {
+          const actualTotalMb = ((runningTotalBytes + file.size) / (1024 * 1024)).toFixed(2);
+          setFileUploadErrors((prev) => ({
+            ...prev,
+            [fieldId]: `با افزودن «${file.name}»، حجم مجموع فایل‌ها (${toPersianDigits(actualTotalMb)} مگابایت) از سقف مجاز (${toPersianDigits(fieldTotalMB)} مگابایت) بیشتر می‌شود.`,
+          }));
+          continue;
+        }
+
+        const uploaded = await api.uploadFile(file, {
+          ...uploadContext,
+          fieldId,
+        });
+        runningFiles = [
+          ...runningFiles,
+          {
+            fileUrl: uploaded.url,
+            fileName: uploaded.name,
+            fileSize: uploaded.size,
+            mimeType: uploaded.mimeType,
+          },
+        ];
+        runningTotalBytes += uploaded.size || file.size;
+        setFieldValue(fieldId, runningFiles);
+      }
     } catch (err: any) {
       setFileUploadErrors((prev) => ({
         ...prev,
@@ -931,96 +1010,133 @@ export const DynamicFieldRenderer: React.FC<DynamicFieldRendererProps> = ({
         }
 
         if (field.type === 'file') {
-          const uploadedVal =
-            values[field.id] && typeof values[field.id] === 'object' && values[field.id].fileUrl
-              ? (values[field.id] as {
-                  fileUrl: string;
-                  fileName?: string;
-                  fileSize?: number;
-                  mimeType?: string;
-                })
-              : null;
+          const uploadedList = normalizeUploadedFiles(values[field.id]);
           const isUploading = uploadingFieldId === field.id;
           const uploadErr = fileUploadErrors[field.id];
-          const isImage = Boolean(
-            uploadedVal?.mimeType?.startsWith('image/') ||
-              /\.(jpg|jpeg|png|gif|webp)$/i.test(uploadedVal?.fileName || '')
-          );
+          const maxCount = field.maxFiles && field.maxFiles > 0 ? field.maxFiles : undefined;
+          const maxSingleMB =
+            field.maxFileSizeMB && field.maxFileSizeMB > 0 ? field.maxFileSizeMB : undefined;
+          const maxTotalMB =
+            field.maxTotalSizeMB && field.maxTotalSizeMB > 0 ? field.maxTotalSizeMB : undefined;
+
+          const totalBytes = uploadedList.reduce((sum, f) => sum + (f.fileSize || 0), 0);
+          const canAddMore = !maxCount || uploadedList.length < maxCount;
+          const allowMultipleSelect = maxCount !== 1;
+
+          const constraintTags: string[] = [];
+          if (maxCount) constraintTags.push(`حداکثر ${toPersianDigits(maxCount)} فایل`);
+          if (maxSingleMB) constraintTags.push(`هر فایل تا ${toPersianDigits(maxSingleMB)} مگابایت`);
+          if (maxTotalMB) constraintTags.push(`مجموع تا ${toPersianDigits(maxTotalMB)} مگابایت`);
 
           return (
             <div key={field.id} className={isFullWidth ? 'sm:col-span-2' : ''}>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label className="block text-xs font-semibold text-slate-700">
                   {field.label}
                   {field.required && <span className="text-rose-500 mr-1">*</span>}
                 </label>
-                <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-                  حداکثر حجم مجاز: {toPersianDigits(maxFileSizeMB || 5)} مگابایت
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {uploadedList.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                      {toPersianDigits(uploadedList.length)}
+                      {maxCount ? ` از ${toPersianDigits(maxCount)}` : ''} فایل (
+                      {formatBytesCompact(totalBytes)})
+                    </span>
+                  )}
+                  {constraintTags.length > 0 ? (
+                    <span className="text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                      {constraintTags.join(' • ')}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
+                      آپلود فایل آزاد (چندفایلی)
+                    </span>
+                  )}
+                </div>
               </div>
 
-              {uploadedVal ? (
-                <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {isImage ? (
-                      <img
-                        src={uploadedVal.fileUrl}
-                        alt={uploadedVal.fileName || field.label}
-                        className="w-12 h-12 rounded-lg object-cover border border-emerald-200 shrink-0 bg-white"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <FileText className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 truncate">
-                        {uploadedVal.fileName || 'فایل بارگذاری‌شده'}
-                      </p>
-                      {uploadedVal.fileSize && (
-                        <p className="text-[11px] text-slate-500">
-                          حجم: {formatBytesCompact(uploadedVal.fileSize)}
-                        </p>
-                      )}
-                    </div>
-                  </div>
+              {uploadedList.length > 0 && (
+                <div className="space-y-2 mb-2.5">
+                  {uploadedList.map((item, fIdx) => {
+                    const isImage = Boolean(
+                      item.mimeType?.startsWith('image/') ||
+                        /\.(jpg|jpeg|png|gif|webp)$/i.test(item.fileName || '')
+                    );
+                    return (
+                      <div
+                        key={`${item.fileUrl}-${fIdx}`}
+                        className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {isImage ? (
+                            <img
+                              src={item.fileUrl}
+                              alt={item.fileName || field.label}
+                              className="w-11 h-11 rounded-lg object-cover border border-emerald-200 shrink-0 bg-white"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                              <FileText className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-800 truncate">
+                              {item.fileName || 'فایل بارگذاری‌شده'}
+                            </p>
+                            {item.fileSize ? (
+                              <p className="text-[11px] text-slate-500">
+                                حجم: {formatBytesCompact(item.fileSize)}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <a
-                      href={uploadedVal.fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>مشاهده / دانلود</span>
-                    </a>
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>تغییر فایل</span>
-                      <input
-                        type="file"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          e.target.value = '';
-                          handleFileSelect(field.id, f);
-                        }}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setFieldValue(field.id, null)}
-                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                      title="حذف فایل"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <a
+                            href={item.fileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>مشاهده</span>
+                          </a>
+                          {maxCount === 1 && (
+                            <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>تغییر فایل</span>
+                              <input
+                                type="file"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const files = e.target.files;
+                                  handleFilesSelect(field, files, true);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = uploadedList.filter((_, idx) => idx !== fIdx);
+                              setFieldValue(field.id, next.length > 0 ? next : null);
+                            }}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            title="حذف فایل"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ) : (
+              )}
+
+              {canAddMore && (
                 <label
-                  className={`flex flex-col items-center justify-center gap-2 p-5 rounded-xl border-2 border-dashed transition cursor-pointer ${
+                  className={`flex flex-col items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed transition cursor-pointer ${
                     isUploading
                       ? 'border-emerald-400 bg-emerald-50/40 opacity-80'
                       : 'border-slate-300 hover:border-emerald-500 bg-slate-50/60 hover:bg-emerald-50/30'
@@ -1037,21 +1153,25 @@ export const DynamicFieldRenderer: React.FC<DynamicFieldRendererProps> = ({
                     <>
                       <Upload className="w-6 h-6 text-emerald-600" />
                       <span className="text-xs font-semibold text-slate-700 text-center">
-                        {field.placeholder || 'برای انتخاب و بارگذاری فایل یا تصویر مدارک کلیک کنید'}
+                        {uploadedList.length > 0
+                          ? 'افزودن فایل دیگر'
+                          : field.placeholder || 'برای انتخاب و بارگذاری فایل یا تصویر مدارک کلیک کنید'}
                       </span>
                       <span className="text-[11px] text-slate-400 text-center">
-                        فرمت‌های مجاز: تصویر (JPG, PNG)، PDF، Word و اسناد (حداکثر {toPersianDigits(maxFileSizeMB || 5)} مگابایت)
+                        فرمت‌های مجاز: تصویر (JPG, PNG)، PDF، Word و اسناد
+                        {constraintTags.length > 0 ? ` (${constraintTags.join(' • ')})` : ''}
                       </span>
                     </>
                   )}
                   <input
                     type="file"
+                    multiple={allowMultipleSelect}
                     disabled={isUploading}
                     className="hidden"
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
+                      const files = e.target.files;
+                      handleFilesSelect(field, files, false);
                       e.target.value = '';
-                      handleFileSelect(field.id, f);
                     }}
                   />
                 </label>

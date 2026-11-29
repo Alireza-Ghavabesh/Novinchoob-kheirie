@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AppConfig,
   CustomForm,
@@ -17,7 +18,9 @@ import {
 import {
   CustomFormField,
   EntityDefinition,
+  formatBytesCompact,
   formatEntityRowSummary,
+  getSubmittedFiles,
   parseSubmittedCustomFields,
 } from '../../utils/publicFormConfig';
 import {
@@ -857,26 +860,28 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
       )}
 
       {/* Pipeline & Log Modal */}
-      {selectedProg && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-6 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-start justify-between border-b border-slate-100 pb-4 gap-3">
-              <div>
-                {selectedProg.cat && (
-                  <span className="text-xs text-emerald-700 font-semibold">{selectedProg.cat}</span>
-                )}
-                <h3 className="text-base sm:text-lg font-black text-slate-900">
-                  {selectedProg.title}
-                </h3>
+      {selectedProg &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+                <div>
+                  {selectedProg.cat && (
+                    <span className="text-xs text-emerald-700 font-semibold">{selectedProg.cat}</span>
+                  )}
+                  <h3 className="text-base sm:text-lg font-black text-slate-900">
+                    {selectedProg.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProg(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedProg(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-6">
 
             {/* Custom Fields Details */}
             {(() => {
@@ -888,47 +893,69 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     اطلاعات فیلدهای سفارشی پروژه:
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    {items.map((item, idx) => (
-                      <div
-                        key={`${item.id}-${idx}`}
-                        className={`bg-white p-2.5 rounded-xl border border-slate-200 ${
-                          item.type === 'textarea' || item.type === 'entity_list'
-                            ? 'sm:col-span-2'
-                            : ''
-                        }`}
-                      >
-                        <span className="text-[11px] text-slate-500 block mb-0.5">
-                          {item.label}:
-                        </span>
-                        {item.type === 'file' && item.fileUrl ? (
-                          <a
-                            href={item.fileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-emerald-700 hover:underline font-bold"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>{item.fileName || item.value}</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        ) : item.type === 'entity_list' && Array.isArray(item.items) ? (
-                          <div className="space-y-1">
-                            {item.items.map((r, rIdx) => (
-                              <p
-                                key={rIdx}
-                                className="text-slate-800 bg-slate-50 px-2 py-1 rounded-lg text-[11px]"
-                              >
-                                {formatEntityRowSummary(r, rIdx)}
-                              </p>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="font-semibold text-slate-800 whitespace-pre-wrap">
-                            {item.value || '—'}
-                          </p>
-                        )}
-                      </div>
-                    ))}
+                    {items.map((item, idx) => {
+                      const files = item.type === 'file' ? getSubmittedFiles(item) : [];
+                      return (
+                        <div
+                          key={`${item.id}-${idx}`}
+                          className={`bg-white p-2.5 rounded-xl border border-slate-200 ${
+                            item.type === 'textarea' || item.type === 'entity_list' || item.type === 'file'
+                              ? 'sm:col-span-2'
+                              : ''
+                          }`}
+                        >
+                          <span className="text-[11px] text-slate-500 block mb-0.5">
+                            {item.label}:
+                          </span>
+                          {item.type === 'file' && files.length > 0 ? (
+                            <div className="space-y-1.5 mt-1">
+                              {files.map((f, fIdx) => (
+                                <div
+                                  key={`${f.fileUrl}-${fIdx}`}
+                                  className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <FileText className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                    <span className="font-bold text-slate-800 truncate">
+                                      {f.fileName || 'فایل پیوست'}
+                                    </span>
+                                    {f.fileSize ? (
+                                      <span className="text-[10px] text-slate-400 shrink-0">
+                                        ({formatBytesCompact(f.fileSize)})
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <a
+                                    href={f.fileUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-bold shrink-0"
+                                  >
+                                    <span>مشاهده</span>
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                </div>
+                              ))}
+                            </div>
+                          ) : item.type === 'entity_list' && Array.isArray(item.items) ? (
+                            <div className="space-y-1">
+                              {item.items.map((r, rIdx) => (
+                                <p
+                                  key={rIdx}
+                                  className="text-slate-800 bg-slate-50 px-2 py-1 rounded-lg text-[11px]"
+                                >
+                                  {formatEntityRowSummary(r, rIdx)}
+                                </p>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="font-semibold text-slate-800 whitespace-pre-wrap">
+                              {item.value || '—'}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -1046,32 +1073,36 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
               >
                 {savingPipeline ? 'در حال ذخیره...' : 'ذخیره تغییرات پایپ‌لاین'}
               </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Create / Edit Program Modal */}
-      {showProgramModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 sm:p-8 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="font-bold text-base text-slate-900">
-                  {editingProg ? `ویرایش پروژه: ${editingProg.title}` : programSchema.formTitle}
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  می‌توانید از فیلدهای استاندارد پروژه استفاده کنید یا همین‌جا فیلدهای دلخواه اختصاصی برای این پروژه بسازید.
-                </p>
+      {showProgramModal &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl max-w-3xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-bold text-base text-slate-900">
+                    {editingProg ? `ویرایش پروژه: ${editingProg.title}` : programSchema.formTitle}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    می‌توانید از فیلدهای استاندارد پروژه استفاده کنید یا همین‌جا فیلدهای دلخواه اختصاصی برای این پروژه بسازید.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowProgramModal(false)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowProgramModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-5">
 
             {/* Mode Switch: Standard + Custom vs Pure Custom Fields */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
@@ -1559,9 +1590,11 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

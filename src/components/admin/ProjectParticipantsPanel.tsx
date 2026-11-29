@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Users,
@@ -35,7 +36,12 @@ import {
   StaffUser,
 } from '../../types';
 import { api } from '../../services/api';
-import { CUSTOM_FORM_STATUS_LABELS, SubmittedCustomFieldValue } from '../../utils/publicFormConfig';
+import {
+  CUSTOM_FORM_STATUS_LABELS,
+  SubmittedCustomFieldValue,
+  formatBytesCompact,
+  getSubmittedFiles,
+} from '../../utils/publicFormConfig';
 import {
   CONDITION_OPERATOR_LABELS,
   ConditionOperator,
@@ -320,7 +326,17 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     const rows = filteredParticipants.map((p) => {
       const valById = new Map<string, string>();
       for (const d of p.data || []) {
-        valById.set(d.id, String(d.value || ''));
+        if (d.type === 'file') {
+          const files = getSubmittedFiles(d);
+          valById.set(
+            d.id,
+            files.length > 0
+              ? files.map((f) => `${f.fileName || 'فایل'} (${f.fileUrl})`).join(' | ')
+              : String(d.value || '')
+          );
+        } else {
+          valById.set(d.id, String(d.value || ''));
+        }
       }
       return [
         p.trackingCode,
@@ -1430,59 +1446,87 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
       )}
 
       {/* DETAIL & REVIEW MODAL */}
-      {detailSub && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[92vh] overflow-hidden flex flex-col">
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
-                  پرونده شرکت‌کننده: {extractParticipantName(detailSub)}
-                </h3>
-                <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  {detailSub.trackingCode} — {extractParticipantPhone(detailSub)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailSub(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto p-6 space-y-5">
-              {/* Submitted Answers */}
-              <div className="space-y-2.5">
-                <h4 className="text-xs font-extrabold text-slate-700">اطلاعات ثبت‌شده در فرم:</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(detailSub.data || []).map((item: SubmittedCustomFieldValue, idx: number) => (
-                    <div
-                      key={`${item.id}-${idx}`}
-                      className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-1"
-                    >
-                      <span className="font-bold text-slate-500 block text-[11px]">
-                        {item.label}
-                      </span>
-                      {item.fileUrl ? (
-                        <a
-                          href={item.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-emerald-700 font-bold hover:underline"
-                        >
-                          <Paperclip className="w-3.5 h-3.5" />
-                          <span>{item.fileName || 'مشاهده فایل پیوست'}</span>
-                        </a>
-                      ) : (
-                        <span className="font-semibold text-slate-900 whitespace-pre-wrap block">
-                          {item.value || '—'}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+      {detailSub &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[88vh] overflow-hidden flex flex-col">
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+                    پرونده شرکت‌کننده: {extractParticipantName(detailSub)}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-mono mt-0.5">
+                    {detailSub.trackingCode} — {toPersianDigits(extractParticipantPhone(detailSub))}
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailSub(null)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
+
+              <div className="overflow-y-auto p-6 space-y-5">
+                {/* Submitted Answers */}
+                <div className="space-y-2.5">
+                  <h4 className="text-xs font-extrabold text-slate-700">اطلاعات ثبت‌شده در فرم:</h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(detailSub.data || []).map((item: SubmittedCustomFieldValue, idx: number) => {
+                      const files = item.type === 'file' ? getSubmittedFiles(item) : [];
+                      return (
+                        <div
+                          key={`${item.id}-${idx}`}
+                          className={`p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-1.5 ${
+                            item.type === 'file' || item.type === 'textarea' || item.type === 'entity_list'
+                              ? 'sm:col-span-2'
+                              : ''
+                          }`}
+                        >
+                          <span className="font-bold text-slate-500 block text-[11px]">
+                            {item.label}
+                          </span>
+                          {files.length > 0 ? (
+                            <div className="space-y-1.5">
+                              {files.map((f, fIdx) => (
+                                <div
+                                  key={`${f.fileUrl}-${fIdx}`}
+                                  className="flex items-center justify-between gap-2 bg-white border border-slate-200 px-2.5 py-1.5 rounded-lg"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Paperclip className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                    <span className="font-bold text-slate-800 truncate">
+                                      {f.fileName || 'فایل پیوست'}
+                                    </span>
+                                    {f.fileSize ? (
+                                      <span className="text-[10px] text-slate-400 shrink-0">
+                                        ({formatBytesCompact(f.fileSize)})
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <a
+                                    href={f.fileUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>مشاهده</span>
+                                  </a>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="font-semibold text-slate-900 whitespace-pre-wrap block">
+                              {item.value || '—'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
               {/* Status & Direct Notification Form */}
               <form onSubmit={handleSaveDetail} className="space-y-4 pt-4 border-t border-slate-200">
@@ -1607,13 +1651,16 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
               </form>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* RULE CREATE / EDIT MODAL */}
-      {ruleModalOpen && ruleDraft && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[92vh] overflow-hidden flex flex-col">
+      {ruleModalOpen &&
+        ruleDraft &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[88vh] overflow-hidden flex flex-col">
             <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
                 <Zap className="w-4 h-4 text-amber-500" />
@@ -1788,7 +1835,8 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

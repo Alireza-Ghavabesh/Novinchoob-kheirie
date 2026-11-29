@@ -1,4 +1,4 @@
-import { SubmittedCustomFieldValue } from './publicFormConfig';
+import { SubmittedCustomFieldValue, getSubmittedFiles } from './publicFormConfig';
 
 export type ConditionOperator =
   | 'equals'
@@ -112,7 +112,11 @@ function getParticipantFieldValue(p: EvaluatableParticipant, cond: ParticipantCo
       .join(' | ');
   }
   if (match.type === 'file') {
-    return match.fileName || match.fileUrl || match.value || '';
+    const files = getSubmittedFiles(match);
+    if (files.length > 0) {
+      return files.map((f) => f.fileName || f.fileUrl).join(' | ');
+    }
+    return match.value || '';
   }
   return String(match.value ?? '').trim();
 }
