@@ -17,6 +17,7 @@ import {
 } from './types';
 import { EntityDefinition } from './utils/publicFormConfig';
 import { api, BENEFICIARY_TOKEN_KEY } from './services/api';
+import { hasPermission, canAccessForm } from './utils/permissions';
 import { HeartHandshake, AlertCircle } from 'lucide-react';
 
 const ACTIVE_VIEW_STORAGE_KEY = 'OM_CHARITY_ACTIVE_VIEW';
@@ -129,7 +130,14 @@ export default function App() {
     if (!user) return false;
     return (
       user.username === 'admin' ||
-      Boolean(user.perms?.viewInbox || user.perms?.decideInbox || user.perms?.viewFin)
+      Boolean(
+        ((hasPermission(user, 'viewInbox') ||
+          hasPermission(user, 'decideInbox') ||
+          hasPermission(user, 'editInspectionStatus') ||
+          hasPermission(user, 'editProposedBudget')) &&
+          canAccessForm(user, 'PUBLIC')) ||
+          hasPermission(user, 'viewFin')
+      )
     );
   };
 
@@ -138,10 +146,12 @@ export default function App() {
     return (
       user.username === 'admin' ||
       Boolean(
-        user.perms?.viewProg ||
-          user.perms?.createProg ||
-          user.perms?.decideProg ||
-          user.perms?.viewFin
+        hasPermission(user, 'viewProg') ||
+          hasPermission(user, 'createProg') ||
+          hasPermission(user, 'decideProg') ||
+          hasPermission(user, 'viewProjectParticipants') ||
+          hasPermission(user, 'manageProgramBuilder') ||
+          hasPermission(user, 'viewFin')
       )
     );
   };

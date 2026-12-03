@@ -15,11 +15,11 @@ import {
   X,
   RefreshCw,
   UserCheck,
-  ExternalLink,
   FileText,
   Clock,
   Layers,
   ClipboardList,
+  Printer,
 } from 'lucide-react';
 import {
   AppConfig,
@@ -32,13 +32,25 @@ import {
 import {
   CUSTOM_FORM_STATUS_LABELS,
   SubmittedCustomFieldValue,
-  formatBytesCompact,
+  buildMergedFormFieldsForView,
   formatEntityRowSummary,
+  getInspectionBadgeStyle,
   getSubmittedFiles,
+  parseFormPrintConfig,
+  parseInspectionOptionsList,
+  resolveInspectionDropdownOptions,
 } from '../../utils/publicFormConfig';
 import { api } from '../../services/api';
-import { toPersianDigits } from '../../utils/persian';
+import {
+  formatToman,
+  numberToPersianWords,
+  toEnglishDigits,
+  toPersianDigits,
+} from '../../utils/persian';
 import { hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
+import { TablePagination } from './TablePagination';
+import { MergedFormFieldsView } from './MergedFormFieldsView';
+import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 
 interface CustomFormApplicantsPanelProps {
   form: CustomForm;
@@ -131,6 +143,8 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
 }) => {
   const canDecide =
     hasPermission(currentUser, 'decideInbox') || hasPermission(currentUser, 'manageForms');
+  const canEditInspection = hasPermission(currentUser, 'editInspectionStatus') || canDecide;
+  const canEditProposedBudget = hasPermission(currentUser, 'editProposedBudget') || canDecide;
   const canDelete =
     hasPermission(currentUser, 'deleteInbox') || hasPermission(currentUser, 'manageForms');
   const canExport = hasPermission(currentUser, 'exportInbox');
@@ -144,14 +158,20 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
   const [errorMsg, setErrorMsg] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [inspectionFilter, setInspectionFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Detail & Review Modal State
   const [selectedSub, setSelectedSub] = useState<CustomFormSubmission | null>(null);
   const [subStatusInput, setSubStatusInput] = useState<CustomFormSubmissionStatus>('NEW');
+  const [subInspectionInput, setSubInspectionInput] = useState<string>('انجام نشده');
+  const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
   const [subNoteInput, setSubNoteInput] = useState('');
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
   const [subSendInApp, setSubSendInApp] = useState(true);
   const [subSendDirectSms, setSubSendDirectSms] = useState(false);
+  const [printingSub, setPrintingSub] = useState(false);
   const [subSmsTemplateId, setSubSmsTemplateId] = useState<number | ''>('');
   const [subSendPush, setSubSendPush] = useState(true);
   const [subSendRules, setSubSendRules] = useState(true);
@@ -171,6 +191,18 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
   const [notifyResultMsg, setNotifyResultMsg] = useState('');
   const [notifyErrorMsg, setNotifyErrorMsg] = useState('');
 
+  const configuredInspectionOptions = useMemo(
+    () => parseInspectionOptionsList(form.inspectionOptions),
+    [form.inspectionOptions]
+  );
+
+  const inspectionFilterOptions = useMemo(() => {
+    const extra = submissions
+      .map((s) => String(s.inspectionStatus || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set([...configuredInspectionOptions, ...extra]));
+  }, [configuredInspectionOptions, submissions]);
+
   const loadSubmissions = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
@@ -189,10 +221,16 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
   useEffect(() => {
     setSearchTerm('');
     setStatusFilter('ALL');
+    setInspectionFilter('ALL');
+    setPage(1);
     setSelectedSub(null);
     setNotifySub(null);
     loadSubmissions();
   }, [loadSubmissions]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, statusFilter, inspectionFilter, pageSize]);
 
   const kpis = useMemo(() => {
     const total = submissions.length;
@@ -214,6 +252,10 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
           return false;
         }
       }
+      if (inspectionFilter !== 'ALL') {
+        const curInsp = String(sub.inspectionStatus || 'انجام نشده').trim() || 'انجام نشده';
+        if (curInsp !== inspectionFilter) return false;
+      }
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
         const inCode = sub.trackingCode.toLowerCase().includes(q);
@@ -229,11 +271,26 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       }
       return true;
     });
-  }, [submissions, statusFilter, searchTerm]);
+  }, [submissions, statusFilter, inspectionFilter, searchTerm]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredSubmissions.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginatedSubmissions = useMemo(
+    () => filteredSubmissions.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredSubmissions, safePage, pageSize]
+  );
 
   const openDetailModal = (sub: CustomFormSubmission) => {
     setSelectedSub(sub);
     setSubStatusInput(sub.status || 'NEW');
+    setSubInspectionInput(
+      sub.inspectionStatus || configuredInspectionOptions[0] || 'انجام نشده'
+    );
+    setSubProposedBudgetInput(
+      sub.proposedBudget !== null && sub.proposedBudget !== undefined
+        ? String(sub.proposedBudget)
+        : ''
+    );
     setSubNoteInput(sub.note || '');
     setSubExpertMsgInput(sub.expertMessage || '');
     setSubSendInApp(canSendBell);
@@ -251,6 +308,22 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       setSubError('برای ارسال پیامک، انتخاب یکی از متن‌های مجاز ثبت‌شده توسط ادمین الزامی است.');
       return;
     }
+
+    let parsedBudget: number | null | undefined = undefined;
+    if (canEditProposedBudget) {
+      const rawBudget = toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim();
+      if (rawBudget !== '') {
+        const numVal = Number(rawBudget);
+        if (isNaN(numVal) || !isFinite(numVal) || numVal < 0) {
+          setSubError('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+          return;
+        }
+        parsedBudget = Math.round(numVal);
+      } else {
+        parsedBudget = null;
+      }
+    }
+
     setSavingSub(true);
     setSubError('');
     setSubFeedback('');
@@ -259,8 +332,10 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       const updated = await api.updateFormSubmission(selectedSub.id, {
         status: canDecide ? subStatusInput : undefined,
         note: canDecide ? subNoteInput : undefined,
-        expertMessage: subExpertMsgInput,
-        sendSms: subSendRules,
+        inspectionStatus: canEditInspection ? subInspectionInput : undefined,
+        proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
+        expertMessage: canNotifyAny || canDecide ? subExpertMsgInput : undefined,
+        sendSms: canDecide ? subSendRules : false,
         sendInApp: canSendBell && hasMsg ? subSendInApp : false,
         sendDirectSms: canSendSms ? subSendDirectSms : false,
         smsTemplateId: subSendDirectSms && subSmsTemplateId ? Number(subSmsTemplateId) : null,
@@ -390,7 +465,9 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       'کد رهگیری',
       'نام متقاضی',
       'شماره موبایل',
-      'وضعیت',
+      'وضعیت پرونده',
+      'وضعیت بازرسی میدانی',
+      'بودجه پیشنهادی (تومان)',
       'تاریخ ثبت',
       'اطلاعات ثبت‌شده در فرم',
       'پیام کارشناس',
@@ -418,6 +495,8 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
         info.applicantName,
         info.applicantPhone || '-',
         CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
+        s.inspectionStatus || 'انجام نشده',
+        s.proposedBudget !== null && s.proposedBudget !== undefined ? s.proposedBudget : '',
         new Date(s.createdAt).toLocaleDateString('fa-IR'),
         joined,
         s.expertMessage || '',
@@ -521,7 +600,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
             >
-              <option value="ALL">همه وضعیت‌ها</option>
+              <option value="ALL">همه وضعیت‌های پرونده</option>
               <option value="PENDING_GROUP">جدید / در حال بررسی</option>
               <option value="APPROVED_GROUP">تأیید شده</option>
               <option value="NEEDS_INFO">نقص مدارک</option>
@@ -529,6 +608,19 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
               <option value="ARCHIVED">بایگانی‌شده</option>
             </select>
           </div>
+
+          <select
+            value={inspectionFilter}
+            onChange={(e) => setInspectionFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+          >
+            <option value="ALL">همه وضعیت‌های بازرسی</option>
+            {inspectionFilterOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                بازرسی: {opt}
+              </option>
+            ))}
+          </select>
         </div>
 
         {canExport && (
@@ -561,29 +653,32 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 <th className="py-3.5 px-4">متقاضی و مشخصات کلیدی</th>
                 <th className="py-3.5 px-4">خلاصه اطلاعات ثبت‌شده</th>
                 <th className="py-3.5 px-4">وضعیت پرونده</th>
+                <th className="py-3.5 px-4">وضعیت بازرسی میدانی</th>
+                <th className="py-3.5 px-4">بودجه پیشنهادی</th>
                 <th className="py-3.5 px-4 text-center">عملیات بررسی</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     در حال بارگذاری فهرست متقاضیان این فرم...
                   </td>
                 </tr>
               ) : filteredSubmissions.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     هیچ رکوردی با فیلترهای انتخاب‌شده برای این فرم یافت نشد.
                   </td>
                 </tr>
               ) : (
-                filteredSubmissions.map((sub) => {
+                paginatedSubmissions.map((sub) => {
                   const info = extractKeyApplicantInfo(sub);
                   const badge = STATUS_BADGE_MAP[sub.status] || {
                     label: CUSTOM_FORM_STATUS_LABELS[sub.status] || sub.status,
                     cls: 'bg-slate-100 text-slate-700 border-slate-200',
                   };
+                  const inspText = sub.inspectionStatus || 'انجام نشده';
 
                   return (
                     <tr key={sub.id} className="hover:bg-slate-50/70 transition align-top">
@@ -675,6 +770,26 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                         )}
                       </td>
 
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${getInspectionBadgeStyle(
+                            inspText
+                          )}`}
+                        >
+                          {inspText}
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        {sub.proposedBudget !== null && sub.proposedBudget !== undefined ? (
+                          <span className="font-bold text-emerald-800">
+                            {formatToman(sub.proposedBudget)} تومان
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">ثبت نشده</span>
+                        )}
+                      </td>
+
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap">
                           <button
@@ -717,6 +832,18 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          totalItems={filteredSubmissions.length}
+          currentPage={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setPage(1);
+          }}
+          itemLabel="متقاضی"
+        />
       </div>
 
       {/* Full Details & Review Modal */}
@@ -762,127 +889,107 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                   </div>
                 )}
 
-                {/* All Submitted Fields */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  {(selectedSub.data || []).map((item, idx) => {
-                    const files = item.type === 'file' ? getSubmittedFiles(item) : [];
-                    return (
-                      <div
-                        key={`${item.id}-${idx}`}
-                        className={`p-3 rounded-xl bg-slate-50 border border-slate-200 ${
-                          item.type === 'textarea' || item.type === 'entity_list' || item.type === 'file'
-                            ? 'sm:col-span-2'
-                            : ''
-                        }`}
-                      >
-                        <span className="text-[11px] font-semibold text-slate-500 block mb-1">
-                          {item.label}
-                        </span>
-
-                        {item.type === 'entity_list' && Array.isArray(item.items) ? (
-                          item.items.length === 0 ? (
-                            <span className="text-slate-400">موردی ثبت نشده</span>
-                          ) : (
-                            <div className="space-y-1.5 mt-1">
-                              {item.items.map((row, rIdx) => (
-                                <div
-                                  key={rIdx}
-                                  className="p-2 rounded-lg bg-white border border-slate-200 text-slate-800 font-medium"
-                                >
-                                  {formatEntityRowSummary(row, rIdx)}
-                                </div>
-                              ))}
-                            </div>
-                          )
-                        ) : item.type === 'file' && files.length > 0 ? (
-                          <div className="space-y-2 mt-1">
-                            {files.map((f, fIdx) => {
-                              const isImg = Boolean(
-                                f.mimeType?.startsWith('image/') ||
-                                  /\.(jpg|jpeg|png|gif|webp)$/i.test(f.fileName || '')
-                              );
-                              return (
-                                <div
-                                  key={`${f.fileUrl}-${fIdx}`}
-                                  className="flex items-center justify-between gap-2 bg-white border border-slate-200 p-2 rounded-lg"
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    {isImg ? (
-                                      <img
-                                        src={f.fileUrl}
-                                        alt={f.fileName || item.label}
-                                        className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                                      />
-                                    ) : (
-                                      <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
-                                    )}
-                                    <div className="min-w-0">
-                                      <span className="font-bold text-slate-900 block truncate">
-                                        {f.fileName || 'فایل پیوست'}
-                                      </span>
-                                      {f.fileSize ? (
-                                        <span className="text-[10px] text-slate-500">
-                                          {formatBytesCompact(f.fileSize)}
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                  <a
-                                    href={f.fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                    <span>مشاهده / دانلود</span>
-                                  </a>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <span className="font-bold text-slate-900 whitespace-pre-wrap">
-                            {item.value || '-'}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
+                {/* All Form Fields (Complete view including unfilled fields) */}
+                <div className="space-y-2">
+                  <h4 className="text-xs font-extrabold text-slate-700">
+                    تمامی فیلدها و مشخصات فرم:
+                  </h4>
+                  <MergedFormFieldsView
+                    items={buildMergedFormFieldsForView(form.fields, selectedSub.data)}
+                  />
                 </div>
 
             {/* Review & Notification Controls */}
-            {(canDecide || canNotifyAny) && (
+            {(canDecide || canEditInspection || canEditProposedBudget || canNotifyAny) && (
               <div className="pt-4 border-t border-slate-200 space-y-3 text-xs">
-                {canDecide && (
+                {(canDecide || canEditInspection || canEditProposedBudget) && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">وضعیت بررسی</label>
-                      <select
-                        value={subStatusInput}
-                        onChange={(e) =>
-                          setSubStatusInput(e.target.value as CustomFormSubmissionStatus)
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-emerald-500"
-                      >
-                        {Object.entries(CUSTOM_FORM_STATUS_LABELS).map(([k, lbl]) => (
-                          <option key={k} value={k}>
-                            {lbl}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        یادداشت کوتاه وضعیت
-                      </label>
-                      <input
-                        type="text"
-                        value={subNoteInput}
-                        onChange={(e) => setSubNoteInput(e.target.value)}
-                        placeholder="یادداشت کوتاه جهت نمایش در استعلام..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                    </div>
+                    {canDecide && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">وضعیت بررسی</label>
+                        <select
+                          value={subStatusInput}
+                          onChange={(e) =>
+                            setSubStatusInput(e.target.value as CustomFormSubmissionStatus)
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-emerald-500"
+                        >
+                          {Object.entries(CUSTOM_FORM_STATUS_LABELS).map(([k, lbl]) => (
+                            <option key={k} value={k}>
+                              {lbl}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {canEditInspection && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          وضعیت بازرسی میدانی
+                        </label>
+                        <select
+                          value={subInspectionInput}
+                          onChange={(e) => setSubInspectionInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          {resolveInspectionDropdownOptions(
+                            form.inspectionOptions,
+                            subInspectionInput
+                          ).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {canEditProposedBudget && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          بودجه پیشنهادی (تومان)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={subProposedBudgetInput}
+                          onChange={(e) => setSubProposedBudgetInput(e.target.value)}
+                          placeholder="مثلاً 5000000 (اختیاری)"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {(() => {
+                          const n = Number(
+                            toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim()
+                          );
+                          if (
+                            subProposedBudgetInput.trim() !== '' &&
+                            !isNaN(n) &&
+                            isFinite(n) &&
+                            n >= 0
+                          ) {
+                            return (
+                              <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                معادل: {numberToPersianWords(Math.round(n))}
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
+                    )}
+                    {canDecide && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          یادداشت کوتاه وضعیت
+                        </label>
+                        <input
+                          type="text"
+                          value={subNoteInput}
+                          onChange={(e) => setSubNoteInput(e.target.value)}
+                          placeholder="یادداشت کوتاه جهت نمایش در استعلام..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1010,17 +1117,38 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 )}
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-600 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={subSendRules}
-                      onChange={(e) => setSubSendRules(e.target.checked)}
-                      className="rounded text-emerald-600"
-                    />
-                    <span>اجرای قوانین پیامک خودکار تعریف‌شده روی این فرم</span>
-                  </label>
+                  {canDecide ? (
+                    <label className="flex items-center gap-2 cursor-pointer text-slate-600 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={subSendRules}
+                        onChange={(e) => setSubSendRules(e.target.checked)}
+                        className="rounded text-emerald-600"
+                      />
+                      <span>اجرای قوانین پیامک خودکار تعریف‌شده روی این فرم</span>
+                    </label>
+                  ) : (
+                    <div />
+                  )}
 
-                  <div className="flex items-center gap-2 justify-end">
+                  <div className="flex flex-wrap items-center gap-2 justify-end">
+                    {(() => {
+                      const pCfg = parseFormPrintConfig(
+                        form.printConfig,
+                        `حواله رسمی و برگ مشخصات ${form.title}`
+                      );
+                      if (!pCfg.enabled) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setPrintingSub(true)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold rounded-xl transition cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-amber-800" />
+                          <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => setSelectedSub(null)}
@@ -1041,11 +1169,62 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 </div>
               </div>
             )}
+
+            {!(canDecide || canEditInspection || canEditProposedBudget || canNotifyAny) && (
+              <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 text-xs">
+                {(() => {
+                  const pCfg = parseFormPrintConfig(
+                    form.printConfig,
+                    `حواله رسمی و برگ مشخصات ${form.title}`
+                  );
+                  if (!pCfg.enabled) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setPrintingSub(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl transition cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-amber-300" />
+                      <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => setSelectedSub(null)}
+                  className="px-4 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold cursor-pointer"
+                >
+                  بستن
+                </button>
+              </div>
+            )}
               </div>
             </div>
           </div>,
           document.body
         )}
+
+      {/* Isolated A4 Official Voucher Print */}
+      {selectedSub && (
+        <PrintVoucherSheet
+          active={printingSub}
+          onAfterPrint={() => setPrintingSub(false)}
+          config={config}
+          printConfig={parseFormPrintConfig(
+            form.printConfig,
+            `حواله رسمی و برگ مشخصات ${form.title}`
+          )}
+          formTitle={form.title}
+          trackingCode={selectedSub.trackingCode}
+          createdAtLabel={new Date(selectedSub.createdAt).toLocaleDateString('fa-IR')}
+          statusLabel={CUSTOM_FORM_STATUS_LABELS[selectedSub.status] || selectedSub.status}
+          inspectionStatus={selectedSub.inspectionStatus}
+          proposedBudget={selectedSub.proposedBudget}
+          note={selectedSub.note}
+          beneficiaryInfo={selectedSub.beneficiary}
+          rows={buildCustomSubmissionPrintableRows(form.fields, selectedSub.data)}
+        />
+      )}
 
       {/* Quick Direct Notify Modal */}
       {notifySub &&

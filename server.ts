@@ -16,8 +16,11 @@ import {
 import {
   CUSTOM_FORM_STATUS_LABELS,
   CustomFormSmsRule,
+  DEFAULT_INSPECTION_OPTIONS,
   FormSmsEventType,
   parseCustomFormSmsRules,
+  parseFormPrintConfig,
+  parseInspectionOptionsList,
   parsePublicFormSchema,
 } from './src/utils/publicFormConfig.ts';
 import {
@@ -183,12 +186,17 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'User', column: 'isActive', ddl: `ALTER TABLE "User" ADD COLUMN "isActive" BOOLEAN NOT NULL DEFAULT true` },
       { table: 'BeneficiaryRequest', column: 'customFields', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "customFields" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'BeneficiaryRequest', column: 'beneficiaryId', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "beneficiaryId" TEXT` },
+      { table: 'BeneficiaryRequest', column: 'inspectionStatus', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
+      { table: 'BeneficiaryRequest', column: 'proposedBudget', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudget" REAL` },
       { table: 'CustomForm', column: 'showInBeneficiaryPortal', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "showInBeneficiaryPortal" BOOLEAN NOT NULL DEFAULT false` },
       { table: 'CustomForm', column: 'maxFileSizeMB', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "maxFileSizeMB" INTEGER NOT NULL DEFAULT 5` },
+      { table: 'CustomForm', column: 'inspectionOptions', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "inspectionOptions" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'CustomForm', column: 'smsRules', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "smsRules" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'CustomFormSubmission', column: 'beneficiaryId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "beneficiaryId" TEXT` },
       { table: 'CustomFormSubmission', column: 'portalId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "portalId" TEXT` },
       { table: 'CustomFormSubmission', column: 'programId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "programId" INTEGER` },
+      { table: 'CustomFormSubmission', column: 'inspectionStatus', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
+      { table: 'CustomFormSubmission', column: 'proposedBudget', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudget" REAL` },
       { table: 'CustomFormSubmission', column: 'expertMessage', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessage" TEXT` },
       { table: 'CustomFormSubmission', column: 'expertMessageAt', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessageAt" DATETIME` },
       { table: 'CustomFormSubmission', column: 'expertMessageBy', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessageBy" TEXT` },
@@ -580,6 +588,8 @@ function userHasPerm(user: any, key: string): boolean {
     case 'createRequest':
     case 'exportInbox':
       return Boolean(perms.viewInbox || perms.decideInbox);
+    case 'editInspectionStatus':
+    case 'editProposedBudget':
     case 'deleteInbox':
       return Boolean(perms.decideInbox);
     case 'sendBeneficiaryBell':
@@ -591,11 +601,73 @@ function userHasPerm(user: any, key: string): boolean {
     case 'manageUsers':
     case 'manageSms':
       return Boolean(perms.manageSettings);
+    case 'manageEntities':
+      return Boolean(perms.manageForms || perms.manageSettings);
+    case 'viewPortals':
+      return Boolean(
+        perms.viewForms ||
+          perms.manageForms ||
+          perms.viewProg ||
+          perms.createProg ||
+          perms.decideProg ||
+          perms.manageSettings
+      );
+    case 'managePortals':
+      return Boolean(perms.manageForms || perms.manageSettings || perms.createProg || perms.decideProg);
+    case 'viewProjectParticipants':
+      return Boolean(perms.viewProg || perms.createProg || perms.decideProg);
+    case 'manageProjectNotifications':
+      return Boolean(perms.createProg || perms.decideProg);
+    case 'manageProgramBuilder':
+      return Boolean(perms.manageSettings || perms.createProg || perms.decideProg);
     case 'viewCalendar':
       return true;
     default:
       return false;
   }
+}
+
+function userCanAccessForm(user: any, formId: string): boolean {
+  if (!user) return false;
+  if (user.username === 'admin') return true;
+  const perms = (user.perms || {}) as Record<string, any>;
+  if (perms.formAccessScope !== 'SELECTED') return true;
+  const normalizedTarget =
+    formId === 'PUBLIC_REQUEST' ? 'PUBLIC' : String(formId || '').trim();
+  if (!normalizedTarget) return false;
+  const allowed = Array.isArray(perms.allowedFormIds)
+    ? perms.allowedFormIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+    : [];
+  return allowed.includes(normalizedTarget);
+}
+
+function sanitizeUserPermissions(
+  rawPerms: any,
+  canGrantSmsTemplates: boolean,
+  existingSmsTemplates = false
+): Record<string, any> {
+  const src = rawPerms && typeof rawPerms === 'object' ? rawPerms : {};
+  const out: Record<string, any> = {};
+  for (const [key, val] of Object.entries(src)) {
+    if (key === 'formAccessScope' || key === 'allowedFormIds') continue;
+    if (key === 'manageSmsTemplates') continue;
+    out[key] = Boolean(val);
+  }
+  out.manageSmsTemplates = canGrantSmsTemplates
+    ? Boolean(src.manageSmsTemplates)
+    : Boolean(existingSmsTemplates);
+  out.formAccessScope = src.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+  out.allowedFormIds =
+    out.formAccessScope === 'SELECTED' && Array.isArray(src.allowedFormIds)
+      ? Array.from(
+          new Set(
+            src.allowedFormIds
+              .map((x: any) => String(x || '').trim())
+              .filter(Boolean)
+          )
+        )
+      : [];
+  return out;
 }
 
 function requirePerm(...permKeys: string[]) {
@@ -947,7 +1019,7 @@ app.put('/api/config', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (
       !userHasPerm(req.authUser, 'manageSettings') &&
       !(isPublicFormOnly && userHasPerm(req.authUser, 'manageForms')) &&
-      !(isProgramFormOnly && (userHasPerm(req.authUser, 'createProg') || userHasPerm(req.authUser, 'decideProg')))
+      !(isProgramFormOnly && userHasPerm(req.authUser, 'manageProgramBuilder'))
     ) {
       return res.status(403).json({ error: 'شما مجوز ویرایش تنظیمات سامانه را ندارید.' });
     }
@@ -1055,7 +1127,7 @@ app.get('/api/categories', async (_req, res) => {
   }
 });
 
-app.post('/api/categories/need', requireAuth, requirePerm('manageSettings', 'manageForms'), async (req, res) => {
+app.post('/api/categories/need', requireAuth, requirePerm('manageSettings', 'manageForms', 'manageEntities'), async (req, res) => {
   try {
     const { name } = req.body;
     if (!name || !name.trim()) return res.status(400).json({ error: 'نام دسته الزامی است' });
@@ -1066,7 +1138,7 @@ app.post('/api/categories/need', requireAuth, requirePerm('manageSettings', 'man
   }
 });
 
-app.put('/api/categories/need/:id', requireAuth, requirePerm('manageSettings', 'manageForms'), async (req, res) => {
+app.put('/api/categories/need/:id', requireAuth, requirePerm('manageSettings', 'manageForms', 'manageEntities'), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     const nextName = String(req.body?.name || '').trim();
@@ -1089,7 +1161,7 @@ app.put('/api/categories/need/:id', requireAuth, requirePerm('manageSettings', '
   }
 });
 
-app.delete('/api/categories/need/:id', requireAuth, requirePerm('manageSettings', 'manageForms'), async (req, res) => {
+app.delete('/api/categories/need/:id', requireAuth, requirePerm('manageSettings', 'manageForms', 'manageEntities'), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     await prisma.needCategory.delete({ where: { id } });
@@ -1099,7 +1171,7 @@ app.delete('/api/categories/need/:id', requireAuth, requirePerm('manageSettings'
   }
 });
 
-app.post('/api/categories/program', requireAuth, requirePerm('manageSettings', 'createProg', 'decideProg'), async (req, res) => {
+app.post('/api/categories/program', requireAuth, requirePerm('manageSettings', 'manageProgramBuilder', 'createProg', 'decideProg'), async (req, res) => {
   try {
     const { name } = req.body;
     if (!name || !name.trim()) return res.status(400).json({ error: 'نام دسته الزامی است' });
@@ -1110,7 +1182,7 @@ app.post('/api/categories/program', requireAuth, requirePerm('manageSettings', '
   }
 });
 
-app.put('/api/categories/program/:id', requireAuth, requirePerm('manageSettings', 'createProg', 'decideProg'), async (req, res) => {
+app.put('/api/categories/program/:id', requireAuth, requirePerm('manageSettings', 'manageProgramBuilder', 'createProg', 'decideProg'), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     const nextName = String(req.body?.name || '').trim();
@@ -1133,7 +1205,7 @@ app.put('/api/categories/program/:id', requireAuth, requirePerm('manageSettings'
   }
 });
 
-app.delete('/api/categories/program/:id', requireAuth, requirePerm('manageSettings', 'createProg', 'decideProg'), async (req, res) => {
+app.delete('/api/categories/program/:id', requireAuth, requirePerm('manageSettings', 'manageProgramBuilder', 'createProg', 'decideProg'), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     await prisma.programCategory.delete({ where: { id } });
@@ -1511,7 +1583,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   }
 });
 
-app.get('/api/auth/password-resets', requireAuth, requirePerm('manageSettings'), async (_req, res) => {
+app.get('/api/auth/password-resets', requireAuth, requirePerm('manageUsers', 'manageSettings'), async (_req, res) => {
   try {
     const resets = await prisma.passwordReset.findMany({ orderBy: { id: 'desc' } });
     res.json(resets);
@@ -1520,7 +1592,7 @@ app.get('/api/auth/password-resets', requireAuth, requirePerm('manageSettings'),
   }
 });
 
-app.patch('/api/auth/password-resets/:id', requireAuth, requirePerm('manageSettings'), async (req, res) => {
+app.patch('/api/auth/password-resets/:id', requireAuth, requirePerm('manageUsers', 'manageSettings'), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     const { status } = req.body;
@@ -1578,10 +1650,11 @@ app.post('/api/users', requireAuth, requirePerm('manageUsers'), async (req: Auth
       }
     }
 
-    const sanitizedPerms: Record<string, boolean> = { ...(perms || {}) };
-    if (!userHasPerm(req.authUser, 'manageSmsTemplates')) {
-      sanitizedPerms.manageSmsTemplates = false;
-    }
+    const sanitizedPerms = sanitizeUserPermissions(
+      perms,
+      userHasPerm(req.authUser, 'manageSmsTemplates'),
+      false
+    );
 
     const user = await prisma.user.create({
       data: {
@@ -1626,10 +1699,11 @@ app.put('/api/users/:id', requireAuth, requirePerm('manageUsers'), async (req: A
     }
     if (perms !== undefined) {
       const existingPerms = JSON.parse(targetUser.perms || '{}');
-      const nextPerms: Record<string, boolean> = { ...(perms || {}) };
-      if (!userHasPerm(req.authUser, 'manageSmsTemplates')) {
-        nextPerms.manageSmsTemplates = Boolean(existingPerms.manageSmsTemplates === true);
-      }
+      const nextPerms = sanitizeUserPermissions(
+        perms,
+        userHasPerm(req.authUser, 'manageSmsTemplates'),
+        Boolean(existingPerms.manageSmsTemplates === true)
+      );
       updateData.perms = JSON.stringify(nextPerms);
     }
     if (isActive !== undefined) updateData.isActive = targetUser.username === 'admin' ? true : Boolean(isActive);
@@ -1683,10 +1757,17 @@ app.delete('/api/users/:id', requireAuth, requirePerm('manageUsers'), async (req
 });
 
 // 4. Beneficiary Requests
-app.get('/api/requests', requireAuth, requirePerm('viewInbox', 'decideInbox', 'viewFin'), async (req, res) => {
-  try {
-    const { search, status, cat } = req.query;
-    const where: any = {};
+app.get(
+  '/api/requests',
+  requireAuth,
+  requirePerm('viewInbox', 'decideInbox', 'editInspectionStatus', 'editProposedBudget', 'viewFin'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!userCanAccessForm(req.authUser, 'PUBLIC') && !userHasPerm(req.authUser, 'viewFin')) {
+        return res.status(403).json({ error: 'شما مجوز مشاهده فهرست فرم درخواست عمومی را ندارید.' });
+      }
+      const { search, status, cat } = req.query;
+      const where: any = {};
     if (status && status !== 'ALL') {
       where.status = String(status);
     }
@@ -1804,6 +1885,11 @@ app.post('/api/requests', async (req, res) => {
       serializedCustomFields = customFields;
     }
 
+    const publicInspectionOpts = parsePublicFormSchema(appCfg?.publicFormConfig).inspectionOptions || DEFAULT_INSPECTION_OPTIONS;
+    const defaultInspectionStatus = publicInspectionOpts.includes('انجام نشده')
+      ? 'انجام نشده'
+      : publicInspectionOpts[0] || 'انجام نشده';
+
     const newReq = await prisma.beneficiaryRequest.create({
       data: {
         trackingCode,
@@ -1821,6 +1907,7 @@ app.post('/api/requests', async (req, res) => {
         address: address || '',
         customFields: serializedCustomFields,
         status: 'PENDING',
+        inspectionStatus: defaultInspectionStatus,
       },
     });
 
@@ -1836,25 +1923,68 @@ app.post('/api/requests', async (req, res) => {
   }
 });
 
-app.put('/api/requests/:id', requireAuth, requirePerm('decideInbox'), async (req, res) => {
-  try {
-    const id = parseInt(req.params.id);
-    const {
-      status,
-      approvedAmount,
-      note,
-      approvedDate,
-      approvedBy,
-      name,
-      phone,
-      cat,
-      requestedAmount,
-      desc,
-      address,
-      dependents,
-      housing,
-      guardian,
-    } = req.body;
+app.put(
+  '/api/requests/:id',
+  requireAuth,
+  requirePerm('decideInbox', 'editInspectionStatus', 'editProposedBudget'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!userCanAccessForm(req.authUser, 'PUBLIC')) {
+        return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست فرم درخواست عمومی را ندارید.' });
+      }
+      const id = parseInt(req.params.id);
+      const {
+        status,
+        approvedAmount,
+        note,
+        approvedDate,
+        approvedBy,
+        inspectionStatus,
+        proposedBudget,
+        name,
+        phone,
+        cat,
+        requestedAmount,
+        desc,
+        address,
+        dependents,
+        housing,
+        guardian,
+      } = req.body;
+
+      const touchesDecisionFields =
+        status !== undefined ||
+        approvedAmount !== undefined ||
+        note !== undefined ||
+        approvedDate !== undefined ||
+        approvedBy !== undefined ||
+        name !== undefined ||
+        phone !== undefined ||
+        cat !== undefined ||
+        requestedAmount !== undefined ||
+        desc !== undefined ||
+        address !== undefined ||
+        dependents !== undefined ||
+        housing !== undefined ||
+        guardian !== undefined;
+
+      if (touchesDecisionFields && !userHasPerm(req.authUser, 'decideInbox')) {
+        return res.status(403).json({ error: 'شما مجوز تغییر وضعیت یا تصویب نهایی پرونده را ندارید.' });
+      }
+      if (
+        inspectionStatus !== undefined &&
+        !userHasPerm(req.authUser, 'editInspectionStatus') &&
+        !userHasPerm(req.authUser, 'decideInbox')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ثبت یا تغییر وضعیت بازرسی میدانی را ندارید.' });
+      }
+      if (
+        proposedBudget !== undefined &&
+        !userHasPerm(req.authUser, 'editProposedBudget') &&
+        !userHasPerm(req.authUser, 'decideInbox')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی را ندارید.' });
+      }
 
     const data: any = {};
     if (status !== undefined) data.status = status;
@@ -1862,6 +1992,20 @@ app.put('/api/requests/:id', requireAuth, requirePerm('decideInbox'), async (req
     if (note !== undefined) data.note = note;
     if (approvedDate !== undefined) data.approvedDate = approvedDate;
     if (approvedBy !== undefined) data.approvedBy = approvedBy;
+    if (inspectionStatus !== undefined) {
+      data.inspectionStatus = String(inspectionStatus || '').trim() || 'انجام نشده';
+    }
+    if (proposedBudget !== undefined) {
+      if (proposedBudget === null || proposedBudget === '') {
+        data.proposedBudget = null;
+      } else {
+        const parsedBudget = Number(proposedBudget);
+        if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+          return res.status(400).json({ error: 'مبلغ بودجه پیشنهادی نامعتبر است.' });
+        }
+        data.proposedBudget = parsedBudget;
+      }
+    }
     if (name) data.name = name;
     if (phone) data.phone = phone;
     if (cat) data.cat = cat;
@@ -1879,10 +2023,9 @@ app.put('/api/requests/:id', requireAuth, requirePerm('decideInbox'), async (req
       data,
     });
 
-    if (prevReq) {
-      const isStatusChanged = status && status !== prevReq.status;
+    if (prevReq && status && status !== prevReq.status) {
       smsService.handleTrigger({
-        eventType: isStatusChanged ? 'REQUEST_STATUS_CHANGED' : 'REQUEST_CREATED',
+        eventType: 'REQUEST_STATUS_CHANGED',
         data: updated,
         previousStatus: prevReq.status,
         currentUser: approvedBy ? { id: '', username: approvedBy, name: approvedBy } : undefined,
@@ -1895,8 +2038,11 @@ app.put('/api/requests/:id', requireAuth, requirePerm('decideInbox'), async (req
   }
 });
 
-app.delete('/api/requests/:id', requireAuth, requirePerm('deleteInbox'), async (req, res) => {
+app.delete('/api/requests/:id', requireAuth, requirePerm('deleteInbox'), async (req: AuthenticatedRequest, res) => {
   try {
+    if (!userCanAccessForm(req.authUser, 'PUBLIC')) {
+      return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست فرم درخواست عمومی را ندارید.' });
+    }
     const id = parseInt(req.params.id);
     await prisma.beneficiaryRequest.delete({ where: { id } });
     res.json({ success: true });
@@ -2039,7 +2185,7 @@ app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req, re
   }
 });
 
-app.put('/api/programs/:id', requireAuth, requirePerm('decideProg', 'createProg'), async (req, res) => {
+app.put('/api/programs/:id', requireAuth, requirePerm('decideProg', 'createProg', 'manageProjectNotifications'), async (req: AuthenticatedRequest, res) => {
   try {
     const id = parseInt(req.params.id);
     if (Number.isNaN(id)) return res.status(400).json({ error: 'شناسه طرح نامعتبر است.' });
@@ -2064,6 +2210,42 @@ app.put('/api/programs/:id', requireAuth, requirePerm('decideProg', 'createProg'
       registrationFormIds,
       notificationRules,
     } = req.body;
+
+    const touchesProgramDetails =
+      status !== undefined ||
+      approvedBudget !== undefined ||
+      pipelineStage !== undefined ||
+      progressPercent !== undefined ||
+      approvedDate !== undefined ||
+      approvedBy !== undefined ||
+      title !== undefined ||
+      cat !== undefined ||
+      requestedBudget !== undefined ||
+      volunteers !== undefined ||
+      roles !== undefined ||
+      desc !== undefined ||
+      startDate !== undefined ||
+      endDate !== undefined ||
+      customFields !== undefined ||
+      fieldSchema !== undefined ||
+      loginPortalId !== undefined ||
+      registrationFormIds !== undefined;
+
+    if (
+      touchesProgramDetails &&
+      !userHasPerm(req.authUser, 'createProg') &&
+      !userHasPerm(req.authUser, 'decideProg')
+    ) {
+      return res.status(403).json({ error: 'شما مجوز ویرایش مشخصات یا وضعیت طرح را ندارید.' });
+    }
+    if (
+      notificationRules !== undefined &&
+      !userHasPerm(req.authUser, 'manageProjectNotifications') &&
+      !userHasPerm(req.authUser, 'createProg') &&
+      !userHasPerm(req.authUser, 'decideProg')
+    ) {
+      return res.status(403).json({ error: 'شما مجوز تغییر قوانین اطلاع‌رسانی پروژه را ندارید.' });
+    }
 
     const data: any = {};
     if (status !== undefined) data.status = status;
@@ -2201,7 +2383,7 @@ function sanitizePortalSlug(raw: string): string {
 app.get(
   '/api/portals',
   requireAuth,
-  requirePerm('manageForms', 'manageSettings', 'createProg', 'decideProg', 'viewProg'),
+  requirePerm('viewPortals', 'managePortals', 'viewProg', 'createProg', 'decideProg', 'manageForms', 'manageSettings'),
   async (_req, res) => {
     try {
       const [portals, programs] = await Promise.all([
@@ -2254,7 +2436,7 @@ app.get('/api/portals/public/:slug', async (req, res) => {
 app.post(
   '/api/portals',
   requireAuth,
-  requirePerm('manageForms', 'manageSettings', 'createProg', 'decideProg'),
+  requirePerm('managePortals'),
   async (req, res) => {
     try {
       const body = req.body || {};
@@ -2305,7 +2487,7 @@ app.post(
 app.put(
   '/api/portals/:id',
   requireAuth,
-  requirePerm('manageForms', 'manageSettings', 'createProg', 'decideProg'),
+  requirePerm('managePortals'),
   async (req, res) => {
     try {
       const id = String(req.params.id || '').trim();
@@ -2365,7 +2547,7 @@ app.put(
 app.delete(
   '/api/portals/:id',
   requireAuth,
-  requirePerm('manageForms', 'manageSettings', 'createProg', 'decideProg'),
+  requirePerm('managePortals'),
   async (req, res) => {
     try {
       const id = String(req.params.id || '').trim();
@@ -2385,7 +2567,7 @@ app.delete(
 app.get(
   '/api/programs/:id/participants',
   requireAuth,
-  requirePerm('viewProg', 'createProg', 'decideProg'),
+  requirePerm('viewProjectParticipants', 'createProg', 'decideProg'),
   async (req, res) => {
     try {
       const programId = parseInt(req.params.id);
@@ -2436,7 +2618,7 @@ app.get(
 app.post(
   '/api/programs/:id/participants/bulk-notify',
   requireAuth,
-  requirePerm('viewProg', 'createProg', 'decideProg'),
+  requirePerm('manageProjectNotifications', 'createProg', 'decideProg'),
   async (req: AuthenticatedRequest, res) => {
     try {
       const programId = parseInt(req.params.id);
@@ -2834,6 +3016,10 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               successMessage: cf.successMessage ?? 'اطلاعات شما با موفقیت ثبت شد.',
               isActive: cf.isActive !== false,
               showTracking: cf.showTracking !== false,
+              inspectionOptions:
+                typeof cf.inspectionOptions === 'string'
+                  ? cf.inspectionOptions
+                  : JSON.stringify(parseInspectionOptionsList(cf.inspectionOptions)),
               fields: typeof cf.fields === 'string' ? cf.fields : JSON.stringify(cf.fields || []),
             },
             create: {
@@ -2847,6 +3033,10 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               successMessage: cf.successMessage ?? 'اطلاعات شما با موفقیت ثبت شد.',
               isActive: cf.isActive !== false,
               showTracking: cf.showTracking !== false,
+              inspectionOptions:
+                typeof cf.inspectionOptions === 'string'
+                  ? cf.inspectionOptions
+                  : JSON.stringify(parseInspectionOptionsList(cf.inspectionOptions)),
               fields: typeof cf.fields === 'string' ? cf.fields : JSON.stringify(cf.fields || []),
             },
           });
@@ -3547,6 +3737,12 @@ function normalizeFormSmsRules(raw: any): CustomFormSmsRule[] {
   }));
 }
 
+function getDefaultInspectionStatus(rawOptions: any): string {
+  const opts = parseInspectionOptionsList(rawOptions);
+  if (opts.includes('انجام نشده')) return 'انجام نشده';
+  return opts[0] || 'انجام نشده';
+}
+
 function formatCustomFormRecord(form: any) {
   return {
     id: form.id,
@@ -3564,8 +3760,13 @@ function formatCustomFormRecord(form: any) {
       typeof form.maxFileSizeMB === 'number' && form.maxFileSizeMB > 0
         ? form.maxFileSizeMB
         : 5,
+    inspectionOptions: parseInspectionOptionsList(form.inspectionOptions),
     smsRules: parseCustomFormSmsRules(form.smsRules),
     fields: safeJsonParseArray(form.fields),
+    printConfig: parseFormPrintConfig(
+      form.printConfig,
+      form.title ? `حواله رسمی و برگ مشخصات ${form.title}` : 'حواله رسمی و برگ مشخصات پرونده'
+    ),
     submissionsCount: form._count?.submissions ?? undefined,
     createdAt: form.createdAt,
     updatedAt: form.updatedAt,
@@ -3578,6 +3779,11 @@ function formatCustomFormSubmissionRecord(sub: any) {
     formTitle: sub.form?.title || undefined,
     portalId: sub.portalId ?? null,
     programId: sub.programId ?? null,
+    inspectionStatus: sub.inspectionStatus || 'انجام نشده',
+    proposedBudget:
+      typeof sub.proposedBudget === 'number' && Number.isFinite(sub.proposedBudget)
+        ? sub.proposedBudget
+        : null,
     data: safeJsonParseArray(sub.data),
     beneficiary: sub.beneficiary
       ? {
@@ -3850,7 +4056,7 @@ app.get('/api/entities', async (_req, res) => {
   }
 });
 
-app.post('/api/entities', requireAuth, requirePerm('manageForms'), async (req, res) => {
+app.post('/api/entities', requireAuth, requirePerm('manageEntities', 'manageForms'), async (req, res) => {
   try {
     const { name, singularLabel, description, fields, catalogItems } = req.body;
     if (!name || !String(name).trim()) {
@@ -3875,7 +4081,7 @@ app.post('/api/entities', requireAuth, requirePerm('manageForms'), async (req, r
   }
 });
 
-app.put('/api/entities/:id', requireAuth, requirePerm('manageForms'), async (req, res) => {
+app.put('/api/entities/:id', requireAuth, requirePerm('manageEntities', 'manageForms'), async (req, res) => {
   try {
     const { id } = req.params;
     const { name, singularLabel, description, fields, catalogItems } = req.body;
@@ -3901,7 +4107,7 @@ app.put('/api/entities/:id', requireAuth, requirePerm('manageForms'), async (req
   }
 });
 
-app.delete('/api/entities/:id', requireAuth, requirePerm('manageForms'), async (req, res) => {
+app.delete('/api/entities/:id', requireAuth, requirePerm('manageEntities', 'manageForms'), async (req, res) => {
   try {
     await prisma.entityDefinition.delete({ where: { id: req.params.id } });
     res.json({ success: true });
@@ -3911,17 +4117,48 @@ app.delete('/api/entities/:id', requireAuth, requirePerm('manageForms'), async (
 });
 
 // Custom Forms CRUD & Public Submission
-app.get('/api/forms', requireAuth, requirePerm('viewForms', 'manageForms', 'viewInbox', 'decideInbox'), async (_req, res) => {
-  try {
-    const forms = await prisma.customForm.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: { _count: { select: { submissions: true } } },
-    });
-    res.json(forms.map(formatCustomFormRecord));
-  } catch (error) {
-    res.status(500).json({ error: 'خطا در دریافت لیست فرم‌ها', details: String(error) });
+app.get(
+  '/api/forms',
+  requireAuth,
+  requirePerm(
+    'viewForms',
+    'manageForms',
+    'viewInbox',
+    'decideInbox',
+    'editInspectionStatus',
+    'editProposedBudget',
+    'manageUsers',
+    'viewProg',
+    'createProg',
+    'decideProg'
+  ),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const forms = await prisma.customForm.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: { _count: { select: { submissions: true } } },
+      });
+      const isPickerMode =
+        req.query.for === 'picker' &&
+        (userHasPerm(req.authUser, 'manageUsers') ||
+          userHasPerm(req.authUser, 'manageForms') ||
+          userHasPerm(req.authUser, 'createProg') ||
+          userHasPerm(req.authUser, 'decideProg'));
+      const permsObj = (req.authUser?.perms || {}) as Record<string, any>;
+      const shouldFilterByFormAccess =
+        !isPickerMode &&
+        req.authUser?.username !== 'admin' &&
+        permsObj.formAccessScope === 'SELECTED' &&
+        !userHasPerm(req.authUser, 'manageForms');
+      const filtered = shouldFilterByFormAccess
+        ? forms.filter((f) => userCanAccessForm(req.authUser, f.id))
+        : forms;
+      res.json(filtered.map(formatCustomFormRecord));
+    } catch (error) {
+      res.status(500).json({ error: 'خطا در دریافت لیست فرم‌ها', details: String(error) });
+    }
   }
-});
+);
 
 app.get('/api/forms/public/:slug', async (req, res) => {
   try {
@@ -3953,8 +4190,10 @@ app.post('/api/forms', requireAuth, requirePerm('manageForms'), async (req, res)
       showTracking,
       showInBeneficiaryPortal,
       maxFileSizeMB,
+      inspectionOptions,
       smsRules,
       fields,
+      printConfig,
     } = req.body;
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: 'عنوان فرم الزامی است.' });
@@ -3973,10 +4212,16 @@ app.post('/api/forms', requireAuth, requirePerm('manageForms'), async (req, res)
         ? Math.min(25, Math.max(1, Math.round(maxFileSizeMB)))
         : 5;
 
+    const cleanTitle = String(title).trim();
+    const normalizedPrintConfig = parseFormPrintConfig(
+      printConfig,
+      `حواله رسمی و برگ مشخصات ${cleanTitle}`
+    );
+
     const created = await prisma.customForm.create({
       data: {
         slug: cleanSlug,
-        title: String(title).trim(),
+        title: cleanTitle,
         description: String(description || '').trim(),
         heroBadge: String(heroBadge ?? 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ').trim(),
         theme: String(theme || 'emerald'),
@@ -3986,8 +4231,10 @@ app.post('/api/forms', requireAuth, requirePerm('manageForms'), async (req, res)
         showTracking: showTracking !== false,
         showInBeneficiaryPortal: Boolean(showInBeneficiaryPortal),
         maxFileSizeMB: safeMaxMb,
+        inspectionOptions: JSON.stringify(parseInspectionOptionsList(inspectionOptions)),
         smsRules: JSON.stringify(normalizeFormSmsRules(smsRules)),
         fields: JSON.stringify(Array.isArray(fields) ? fields : []),
+        printConfig: JSON.stringify(normalizedPrintConfig),
       },
       include: { _count: { select: { submissions: true } } },
     });
@@ -4012,8 +4259,10 @@ app.put('/api/forms/:id', requireAuth, requirePerm('manageForms'), async (req, r
       showTracking,
       showInBeneficiaryPortal,
       maxFileSizeMB,
+      inspectionOptions,
       smsRules,
       fields,
+      printConfig,
     } = req.body;
 
     const data: any = {};
@@ -4033,10 +4282,21 @@ app.put('/api/forms/:id', requireAuth, requirePerm('manageForms'), async (req, r
       data.maxFileSizeMB =
         !Number.isNaN(parsedMb) && parsedMb > 0 ? Math.min(25, Math.max(1, Math.round(parsedMb))) : 5;
     }
+    if (inspectionOptions !== undefined) {
+      data.inspectionOptions = JSON.stringify(parseInspectionOptionsList(inspectionOptions));
+    }
     if (smsRules !== undefined) {
       data.smsRules = JSON.stringify(normalizeFormSmsRules(smsRules));
     }
     if (fields !== undefined) data.fields = JSON.stringify(Array.isArray(fields) ? fields : []);
+    if (printConfig !== undefined) {
+      data.printConfig = JSON.stringify(
+        parseFormPrintConfig(
+          printConfig,
+          data.title ? `حواله رسمی و برگ مشخصات ${data.title}` : 'حواله رسمی و برگ مشخصات پرونده'
+        )
+      );
+    }
 
     if (slug !== undefined && String(slug).trim()) {
       const cleanSlug = sanitizeFormSlug(String(slug));
@@ -4089,6 +4349,7 @@ app.post('/api/forms/public/:slug/submit', async (req, res) => {
         formId: form.id,
         data: JSON.stringify(submittedData),
         status: 'NEW',
+        inspectionStatus: getDefaultInspectionStatus(form.inspectionOptions),
       },
     });
 
@@ -4149,9 +4410,12 @@ app.get('/api/forms/public/:slug/track/:code', async (req, res) => {
 app.get(
   '/api/forms/:id/submissions',
   requireAuth,
-  requirePerm('viewForms', 'manageForms', 'viewInbox', 'decideInbox'),
-  async (req, res) => {
+  requirePerm('viewForms', 'manageForms', 'viewInbox', 'decideInbox', 'editInspectionStatus', 'editProposedBudget'),
+  async (req: AuthenticatedRequest, res) => {
     try {
+      if (!userCanAccessForm(req.authUser, req.params.id)) {
+        return res.status(403).json({ error: 'شما مجوز مشاهده فهرست متقاضیان این فرم را ندارید.' });
+      }
       const subs = await prisma.customFormSubmission.findMany({
         where: { formId: req.params.id },
         include: { beneficiary: true },
@@ -4490,7 +4754,15 @@ async function fireProjectNotificationRules(params: {
 app.post(
   '/api/admin/beneficiary-notify',
   requireAuth,
-  requirePerm('sendBeneficiaryBell', 'sendBeneficiarySms', 'sendBeneficiaryPush', 'decideInbox', 'viewInbox'),
+  requirePerm(
+    'sendBeneficiaryBell',
+    'sendBeneficiarySms',
+    'sendBeneficiaryPush',
+    'decideInbox',
+    'viewInbox',
+    'editInspectionStatus',
+    'editProposedBudget'
+  ),
   async (req: AuthenticatedRequest, res) => {
     try {
       const {
@@ -4510,6 +4782,14 @@ app.post(
         alsoSaveNote = false,
         nextRequestStatus,
       } = req.body || {};
+
+      // Enforce per-form scoping when notifying from a specific form or public request
+      if (requestId && !userCanAccessForm(req.authUser, 'PUBLIC')) {
+        return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست فرم درخواست عمومی را ندارید.' });
+      }
+      if (formId && !userCanAccessForm(req.authUser, String(formId))) {
+        return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست این فرم را ندارید.' });
+      }
 
       // Enforce granular channel permissions
       if (sendInApp && !userHasPerm(req.authUser, 'sendBeneficiaryBell')) {
@@ -4609,13 +4889,28 @@ app.post(
 app.patch(
   '/api/forms/submissions/:submissionId',
   requireAuth,
-  requirePerm('manageForms', 'decideInbox', 'viewInbox'),
+  requirePerm(
+    'manageForms',
+    'decideInbox',
+    'editInspectionStatus',
+    'editProposedBudget',
+    'viewInbox',
+    'viewForms',
+    'viewProjectParticipants',
+    'createProg',
+    'decideProg',
+    'sendBeneficiaryBell',
+    'sendBeneficiarySms',
+    'sendBeneficiaryPush'
+  ),
   async (req: AuthenticatedRequest, res) => {
     try {
       const id = parseInt(req.params.submissionId);
       const {
         status,
         note,
+        inspectionStatus,
+        proposedBudget,
         expertMessage,
         sendSms,
         sendInApp,
@@ -4624,9 +4919,46 @@ app.patch(
         sendPush,
       } = req.body;
 
-      // Enforce granular permissions for status change and channels
-      if (status && !userHasPerm(req.authUser, 'decideInbox') && !userHasPerm(req.authUser, 'manageForms')) {
-        return res.status(403).json({ error: 'شما مجوز تغییر وضعیت پرونده را ندارید.' });
+      const existing = await prisma.customFormSubmission.findUnique({
+        where: { id },
+        include: { form: true, beneficiary: true },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: 'رکورد مورد نظر یافت نشد.' });
+      }
+
+      const hasProjectAccess =
+        existing.programId != null &&
+        (userHasPerm(req.authUser, 'viewProjectParticipants') ||
+          userHasPerm(req.authUser, 'createProg') ||
+          userHasPerm(req.authUser, 'decideProg'));
+
+      if (!userCanAccessForm(req.authUser, existing.formId) && !hasProjectAccess) {
+        return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست این فرم را ندارید.' });
+      }
+
+      const canDecideForm =
+        userHasPerm(req.authUser, 'decideInbox') ||
+        userHasPerm(req.authUser, 'manageForms') ||
+        (existing.programId != null &&
+          (userHasPerm(req.authUser, 'createProg') || userHasPerm(req.authUser, 'decideProg')));
+
+      if ((status !== undefined || note !== undefined) && !canDecideForm) {
+        return res.status(403).json({ error: 'شما مجوز تغییر وضعیت یا یادداشت این پرونده را ندارید.' });
+      }
+      if (
+        inspectionStatus !== undefined &&
+        !userHasPerm(req.authUser, 'editInspectionStatus') &&
+        !canDecideForm
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ثبت یا تغییر وضعیت بازرسی میدانی را ندارید.' });
+      }
+      if (
+        proposedBudget !== undefined &&
+        !userHasPerm(req.authUser, 'editProposedBudget') &&
+        !canDecideForm
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی را ندارید.' });
       }
       if (sendInApp === true && !userHasPerm(req.authUser, 'sendBeneficiaryBell')) {
         return res.status(403).json({ error: 'شما مجوز ارسال اعلان در زنگوله پروفایل مددجو را ندارید.' });
@@ -4636,14 +4968,6 @@ app.patch(
       }
       if (sendPush === true && !userHasPerm(req.authUser, 'sendBeneficiaryPush')) {
         return res.status(403).json({ error: 'شما مجوز ارسال پوش نوتیفیکیشن به مددجو را ندارید.' });
-      }
-
-      const existing = await prisma.customFormSubmission.findUnique({
-        where: { id },
-        include: { form: true, beneficiary: true },
-      });
-      if (!existing) {
-        return res.status(404).json({ error: 'رکورد مورد نظر یافت نشد.' });
       }
 
       const submittedDataPre = safeJsonParseArray(existing.data);
@@ -4674,6 +4998,20 @@ app.patch(
       const data: any = {};
       if (status) data.status = String(status);
       if (note !== undefined) data.note = note;
+      if (inspectionStatus !== undefined) {
+        data.inspectionStatus = String(inspectionStatus || '').trim() || 'انجام نشده';
+      }
+      if (proposedBudget !== undefined) {
+        if (proposedBudget === null || proposedBudget === '') {
+          data.proposedBudget = null;
+        } else {
+          const parsedBudget = Number(proposedBudget);
+          if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+            return res.status(400).json({ error: 'مبلغ بودجه پیشنهادی نامعتبر است.' });
+          }
+          data.proposedBudget = parsedBudget;
+        }
+      }
       if (expertMessage !== undefined) {
         const cleanMsg = String(expertMessage || '').trim();
         data.expertMessage = cleanMsg || null;
@@ -4780,10 +5118,19 @@ app.patch(
 app.delete(
   '/api/forms/submissions/:submissionId',
   requireAuth,
-  requirePerm('deleteInbox', 'manageForms'),
-  async (req, res) => {
+  requirePerm('deleteInbox', 'manageForms', 'decideProg'),
+  async (req: AuthenticatedRequest, res) => {
     try {
       const id = parseInt(req.params.submissionId);
+      const existing = await prisma.customFormSubmission.findUnique({ where: { id } });
+      if (!existing) {
+        return res.status(404).json({ error: 'رکورد مورد نظر یافت نشد.' });
+      }
+      const hasProjectDelete =
+        existing.programId != null && userHasPerm(req.authUser, 'decideProg');
+      if (!userCanAccessForm(req.authUser, existing.formId) && !hasProjectDelete) {
+        return res.status(403).json({ error: 'شما مجوز حذف پاسخ این فرم را ندارید.' });
+      }
       await prisma.customFormSubmission.delete({ where: { id } });
       res.json({ success: true });
     } catch (error) {
@@ -5086,7 +5433,8 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
         if (s.programId) {
           const key = `${s.programId}:${s.formId}`;
           if (!subByProgAndForm.has(key)) {
-            subByProgAndForm.set(key, formatCustomFormSubmissionRecord(s));
+            const { proposedBudget: _pb, ...safeSub } = formatCustomFormSubmissionRecord(s);
+            subByProgAndForm.set(key, safeSub);
           }
         }
       }
@@ -5151,14 +5499,18 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
         }),
       ]);
 
-    const publicRequest = publicFormEnabled
+    const rawPublicRequest = publicFormEnabled
       ? await findBeneficiaryPublicRequest(beneficiary)
+      : null;
+    const publicRequest = rawPublicRequest
+      ? (({ proposedBudget: _pb, ...rest }) => rest)(rawPublicRequest)
       : null;
 
     const subMap = new Map<string, any>();
     for (const s of submissions) {
       if (!subMap.has(s.formId)) {
-        subMap.set(s.formId, formatCustomFormSubmissionRecord(s));
+        const { proposedBudget: _pb, ...safeSub } = formatCustomFormSubmissionRecord(s);
+        subMap.set(s.formId, safeSub);
       }
     }
 
@@ -5440,6 +5792,11 @@ const handleBeneficiaryPublicRequestUpsert = async (
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const trackingCode = `REQ-${shamsiYear}-${randomSuffix}`;
 
+    const publicInspectionOpts = parsePublicFormSchema(appCfg?.publicFormConfig).inspectionOptions || DEFAULT_INSPECTION_OPTIONS;
+    const defaultInspectionStatus = publicInspectionOpts.includes('انجام نشده')
+      ? 'انجام نشده'
+      : publicInspectionOpts[0] || 'انجام نشده';
+
     const created = await prisma.beneficiaryRequest.create({
       data: {
         trackingCode,
@@ -5458,6 +5815,7 @@ const handleBeneficiaryPublicRequestUpsert = async (
         address: address || '',
         customFields: serializedCustomFields,
         status: 'PENDING',
+        inspectionStatus: defaultInspectionStatus,
       },
     });
 
@@ -5593,6 +5951,7 @@ const handleBeneficiaryFormSubmitOrUpdate = async (
         programId: resolvedProgramId,
         data: JSON.stringify(submittedData),
         status: 'NEW',
+        inspectionStatus: getDefaultInspectionStatus(form.inspectionOptions),
       },
       include: { form: true, beneficiary: true },
     });

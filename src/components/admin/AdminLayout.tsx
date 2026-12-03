@@ -112,20 +112,30 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   onCurrentUserUpdated,
 }) => {
   const canInbox =
-    hasPermission(currentUser, 'viewInbox') || hasPermission(currentUser, 'decideInbox');
+    hasPermission(currentUser, 'viewInbox') ||
+    hasPermission(currentUser, 'decideInbox') ||
+    hasPermission(currentUser, 'editInspectionStatus') ||
+    hasPermission(currentUser, 'editProposedBudget');
   const canProg =
     hasPermission(currentUser, 'viewProg') ||
     hasPermission(currentUser, 'createProg') ||
-    hasPermission(currentUser, 'decideProg');
+    hasPermission(currentUser, 'decideProg') ||
+    hasPermission(currentUser, 'viewProjectParticipants') ||
+    hasPermission(currentUser, 'manageProgramBuilder');
   const canCalendar = hasPermission(currentUser, 'viewCalendar');
   const canFin = hasPermission(currentUser, 'viewFin');
   const canUsers = hasPermission(currentUser, 'manageUsers');
   const canSms =
     hasPermission(currentUser, 'manageSms') || hasPermission(currentUser, 'manageSmsTemplates');
   const canForms =
-    hasPermission(currentUser, 'viewForms') || hasPermission(currentUser, 'manageForms');
+    hasPermission(currentUser, 'viewForms') ||
+    hasPermission(currentUser, 'manageForms') ||
+    hasPermission(currentUser, 'manageEntities');
   const canSettings = hasPermission(currentUser, 'manageSettings');
-  const canPortals = canForms || canProg || canSettings;
+  const canPortals =
+    hasPermission(currentUser, 'viewPortals') ||
+    hasPermission(currentUser, 'managePortals');
+  const canViewProgramParticipants = hasPermission(currentUser, 'viewProjectParticipants');
 
   const isTabAllowed = useCallback(
     (tab: AdminTab) => {
@@ -232,15 +242,27 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   }, [isTabAllowed, getInitialTab, syncAdminUrl]);
 
   const loadPortalsAndSupporting = useCallback(async () => {
+    const needPickerForms =
+      hasPermission(currentUser, 'manageForms') ||
+      hasPermission(currentUser, 'createProg') ||
+      hasPermission(currentUser, 'decideProg') ||
+      canUsers;
+    const canFetchPortals =
+      canPortals ||
+      hasPermission(currentUser, 'viewProg') ||
+      hasPermission(currentUser, 'createProg') ||
+      hasPermission(currentUser, 'decideProg');
     const [pRes, fRes, tRes] = await Promise.all([
-      canPortals ? api.getPortals().catch(() => []) : Promise.resolve([]),
-      canForms || canProg ? api.getForms().catch(() => []) : Promise.resolve([]),
+      canFetchPortals ? api.getPortals().catch(() => []) : Promise.resolve([]),
+      canForms || canProg
+        ? api.getForms(needPickerForms ? 'picker' : undefined).catch(() => [])
+        : Promise.resolve([]),
       api.getSmsTemplates(false).catch(() => []),
     ]);
     setPortals(Array.isArray(pRes) ? pRes : []);
     setFormsList(Array.isArray(fRes) ? fRes : []);
     setSmsTemplates(Array.isArray(tRes) ? tRes : []);
-  }, [canPortals, canForms, canProg]);
+  }, [currentUser, canPortals, canForms, canProg, canUsers]);
 
   useEffect(() => {
     loadPortalsAndSupporting();
@@ -513,12 +535,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         {activeTab === 'portals' && canPortals && (
           <PortalsTab
             portals={portals}
+            currentUser={currentUser}
             onRefresh={async () => {
               await loadPortalsAndSupporting();
               onRefreshPrograms();
             }}
             onOpenProgramParticipants={
-              canProg ? (progId) => switchTab('programs', progId) : undefined
+              canProg && canViewProgramParticipants
+                ? (progId) => switchTab('programs', progId)
+                : undefined
             }
           />
         )}
@@ -529,7 +554,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
         {activeTab === 'finance' && canFin && <FinanceTab />}
 
-        {activeTab === 'users' && canUsers && <UsersTab currentUser={currentUser} />}
+        {activeTab === 'users' && canUsers && <UsersTab currentUser={currentUser} config={config} />}
 
         {activeTab === 'sms' && canSms && (
           <SmsTab

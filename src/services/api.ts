@@ -659,8 +659,9 @@ export const api = {
   },
 
   // Custom Form Builder & Submissions
-  getForms: async (): Promise<CustomForm[]> => {
-    const res = await authFetch('/api/forms');
+  getForms: async (mode?: 'picker'): Promise<CustomForm[]> => {
+    const query = mode === 'picker' ? '?for=picker' : '';
+    const res = await authFetch(`/api/forms${query}`);
     return parseJsonOrThrow<CustomForm[]>(res, 'خطا در دریافت لیست فرم‌ها');
   },
   getPublicForm: async (slug: string): Promise<CustomForm> => {
@@ -724,6 +725,8 @@ export const api = {
     data: {
       status?: string;
       note?: string | null;
+      inspectionStatus?: string | null;
+      proposedBudget?: number | null;
       expertMessage?: string | null;
       sendSms?: boolean;
       sendInApp?: boolean;

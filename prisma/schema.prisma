@@ -62,14 +62,16 @@ model BeneficiaryRequest {
   approvedAmount  Float    @default(0)
   desc            String
   address         String
-  status          String   @default("PENDING") // PENDING, APPROVED, NEEDS_INFO, REJECTED
-  note            String?
-  approvedDate    String?
-  approvedBy      String?
-  customFields    String   @default("[]")
-  beneficiaryId   String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  status           String   @default("PENDING") // PENDING, APPROVED, NEEDS_INFO, REJECTED
+  note             String?
+  approvedDate     String?
+  approvedBy       String?
+  inspectionStatus String   @default("انجام نشده")
+  proposedBudget   Float?
+  customFields     String   @default("[]")
+  beneficiaryId    String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 }
 
 model Program {
@@ -231,30 +233,34 @@ model CustomForm {
   showTracking            Boolean                @default(true)
   showInBeneficiaryPortal Boolean                @default(false)
   maxFileSizeMB           Int                    @default(5)
+  inspectionOptions       String                 @default("[]")
   smsRules                String                 @default("[]")
   fields                  String                 @default("[]")
+  printConfig             String                 @default("")
   submissions             CustomFormSubmission[]
   createdAt               DateTime               @default(now())
   updatedAt               DateTime               @updatedAt
 }
 
 model CustomFormSubmission {
-  id              Int                 @id @default(autoincrement())
-  trackingCode    String              @unique
-  formId          String
-  form            CustomForm          @relation(fields: [formId], references: [id], onDelete: Cascade)
-  beneficiaryId   String?
-  beneficiary     BeneficiaryAccount? @relation(fields: [beneficiaryId], references: [id], onDelete: SetNull)
-  portalId        String?
-  programId       Int?
-  data            String              @default("[]")
-  status          String              @default("NEW") // NEW, IN_REVIEW, NEEDS_INFO, APPROVED, REJECTED, REVIEWED, ARCHIVED
-  note            String?
-  expertMessage   String?
-  expertMessageAt DateTime?
-  expertMessageBy String?
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
+  id               Int                 @id @default(autoincrement())
+  trackingCode     String              @unique
+  formId           String
+  form             CustomForm          @relation(fields: [formId], references: [id], onDelete: Cascade)
+  beneficiaryId    String?
+  beneficiary      BeneficiaryAccount? @relation(fields: [beneficiaryId], references: [id], onDelete: SetNull)
+  portalId         String?
+  programId        Int?
+  data             String              @default("[]")
+  status           String              @default("NEW") // NEW, IN_REVIEW, NEEDS_INFO, APPROVED, REJECTED, REVIEWED, ARCHIVED
+  note             String?
+  inspectionStatus String              @default("انجام نشده")
+  proposedBudget   Float?
+  expertMessage    String?
+  expertMessageAt  DateTime?
+  expertMessageBy  String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
 }
 
 model BeneficiaryAccount {

@@ -49,6 +49,8 @@ export interface BeneficiaryRequest {
   note?: string | null;
   approvedDate?: string | null;
   approvedBy?: string | null;
+  inspectionStatus?: string | null;
+  proposedBudget?: number | null;
   customFields?: string | null;
   beneficiaryId?: string | null;
   createdAt: string;
@@ -112,12 +114,17 @@ export interface LoginPortal {
 }
 
 export interface UserPermissions {
-  // متقاضیان و کارتابل
+  // متقاضیان و کارتابل پرونده‌ها
   viewInbox?: boolean;
   createRequest?: boolean;
   decideInbox?: boolean;
+  editInspectionStatus?: boolean;
+  editProposedBudget?: boolean;
   deleteInbox?: boolean;
   exportInbox?: boolean;
+  // دسترسی تفکیکی به فهرست فرم‌ها
+  formAccessScope?: 'ALL' | 'SELECTED';
+  allowedFormIds?: string[];
   // ارتباط با مددجو و اعلانات
   sendBeneficiaryBell?: boolean;
   sendBeneficiarySms?: boolean;
@@ -125,10 +132,17 @@ export interface UserPermissions {
   // فرم‌ساز و موجودیت‌ها
   viewForms?: boolean;
   manageForms?: boolean;
+  manageEntities?: boolean;
+  // صفحات ورود اختصاصی
+  viewPortals?: boolean;
+  managePortals?: boolean;
   // طرح‌ها و برنامه‌ها
   viewProg?: boolean;
   createProg?: boolean;
   decideProg?: boolean;
+  viewProjectParticipants?: boolean;
+  manageProjectNotifications?: boolean;
+  manageProgramBuilder?: boolean;
   // مالی و تقویم
   viewFin?: boolean;
   viewCalendar?: boolean;
@@ -288,8 +302,10 @@ export interface CustomForm {
   showTracking: boolean;
   showInBeneficiaryPortal: boolean;
   maxFileSizeMB: number;
+  inspectionOptions?: string[];
   smsRules: import('../utils/publicFormConfig').CustomFormSmsRule[];
   fields: import('../utils/publicFormConfig').CustomFormField[];
+  printConfig?: import('../utils/publicFormConfig').FormPrintConfig;
   submissionsCount?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -307,6 +323,8 @@ export interface CustomFormSubmission {
   data: import('../utils/publicFormConfig').SubmittedCustomFieldValue[];
   status: CustomFormSubmissionStatus;
   note?: string | null;
+  inspectionStatus?: string | null;
+  proposedBudget?: number | null;
   expertMessage?: string | null;
   expertMessageAt?: string | null;
   expertMessageBy?: string | null;

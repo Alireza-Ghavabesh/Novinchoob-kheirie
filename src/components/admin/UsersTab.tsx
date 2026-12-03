@@ -1,5 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { StaffUser, UserPermissions, PasswordResetRecord } from '../../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  AppConfig,
+  CustomForm,
+  StaffUser,
+  UserPermissions,
+  PasswordResetRecord,
+} from '../../types';
 import {
   UserPlus,
   KeyRound,
@@ -14,6 +20,9 @@ import {
   CheckSquare,
   Square,
   SlidersHorizontal,
+  ClipboardList,
+  FileText,
+  Filter,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import {
@@ -24,13 +33,16 @@ import {
   PermissionKey,
   hasPermission,
   normalizePermissionsForEdit,
+  sanitizePermissionsPayload,
   isMainAdmin,
   PermissionGroupDef,
 } from '../../utils/permissions';
+import { parsePublicFormSchema } from '../../utils/publicFormConfig';
 import { toPersianDigits } from '../../utils/persian';
 
 interface UsersTabProps {
   currentUser: StaffUser;
+  config?: AppConfig | null;
 }
 
 const GROUP_COLOR_STYLES: Record<
@@ -54,6 +66,12 @@ const GROUP_COLOR_STYLES: Record<
     headerBg: 'bg-indigo-50/80',
     titleText: 'text-indigo-900',
     badge: 'bg-indigo-100 text-indigo-800',
+  },
+  cyan: {
+    border: 'border-cyan-200',
+    headerBg: 'bg-cyan-50/80',
+    titleText: 'text-cyan-900',
+    badge: 'bg-cyan-100 text-cyan-800',
   },
   blue: {
     border: 'border-blue-200',
@@ -87,6 +105,8 @@ interface PermissionsMatrixEditorProps {
   onApplyPreset?: (roleTitle: string, nextPerms: UserPermissions) => void;
   canGrantSmsTemplates: boolean;
   isTargetMainAdmin?: boolean;
+  availableForms: CustomForm[];
+  publicFormTitle: string;
 }
 
 const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
@@ -95,8 +115,13 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
   onApplyPreset,
   canGrantSmsTemplates,
   isTargetMainAdmin = false,
+  availableForms,
+  publicFormTitle,
 }) => {
   const activeCount = ALL_PERMISSION_KEYS.filter((k) => Boolean(perms[k])).length;
+  const formScope: 'ALL' | 'SELECTED' =
+    !isTargetMainAdmin && perms.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+  const selectedFormIds = Array.isArray(perms.allowedFormIds) ? perms.allowedFormIds : [];
 
   const toggleKey = (key: PermissionKey, checked: boolean) => {
     if (isTargetMainAdmin) return;
@@ -119,7 +144,11 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
 
   const toggleEverything = (selectAll: boolean) => {
     if (isTargetMainAdmin) return;
-    const next = { ...EMPTY_PERMISSIONS };
+    const next: UserPermissions = {
+      ...EMPTY_PERMISSIONS,
+      formAccessScope: perms.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL',
+      allowedFormIds: Array.isArray(perms.allowedFormIds) ? [...perms.allowedFormIds] : [],
+    };
     for (const k of ALL_PERMISSION_KEYS) {
       if (k === 'manageSmsTemplates' && !canGrantSmsTemplates) {
         next[k] = false;
@@ -130,8 +159,40 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
     onChange(next);
   };
 
+  const setFormAccessScope = (scope: 'ALL' | 'SELECTED') => {
+    if (isTargetMainAdmin) return;
+    onChange({
+      ...perms,
+      formAccessScope: scope,
+      allowedFormIds: scope === 'SELECTED' ? selectedFormIds : [],
+    });
+  };
+
+  const toggleFormId = (formId: string) => {
+    if (isTargetMainAdmin) return;
+    const exists = selectedFormIds.includes(formId);
+    const nextIds = exists
+      ? selectedFormIds.filter((x) => x !== formId)
+      : [...selectedFormIds, formId];
+    onChange({
+      ...perms,
+      formAccessScope: 'SELECTED',
+      allowedFormIds: nextIds,
+    });
+  };
+
+  const selectAllFormsInList = (selectAll: boolean) => {
+    if (isTargetMainAdmin) return;
+    const allIds = ['PUBLIC', ...availableForms.map((f) => f.id)];
+    onChange({
+      ...perms,
+      formAccessScope: 'SELECTED',
+      allowedFormIds: selectAll ? allIds : [],
+    });
+  };
+
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-4">
       {/* Header + Global Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
         <div className="flex items-center gap-2">
@@ -169,7 +230,7 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
       {isTargetMainAdmin && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold flex items-center gap-2">
           <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>حساب کاربری مدیر کل اصلی (admin) همواره به تمامی بخش‌های سامانه دسترسی کامل دارد.</span>
+          <span>حساب کاربری مدیر کل اصلی (admin) همواره به تمامی بخش‌ها و فهرست همه فرم‌ها دسترسی کامل دارد.</span>
         </div>
       )}
 
@@ -191,6 +252,8 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                     manageSmsTemplates: canGrantSmsTemplates
                       ? Boolean(preset.perms.manageSmsTemplates)
                       : false,
+                    formAccessScope: formScope,
+                    allowedFormIds: formScope === 'SELECTED' ? [...selectedFormIds] : [],
                   };
                   if (onApplyPreset) {
                     onApplyPreset(preset.roleTitle, safePerms);
@@ -203,6 +266,190 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                 {preset.label}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Per-Form List Access Control Card */}
+      {!isTargetMainAdmin && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/30 overflow-hidden">
+          <div className="px-4 py-3 bg-indigo-50/90 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-indigo-700 shrink-0" />
+              <div>
+                <div className="font-extrabold text-xs text-indigo-950 flex items-center gap-2">
+                  <span>دسترسی تفکیکی به فهرست فرم‌ها (در تب متقاضیان و فرم‌ها)</span>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                    {formScope === 'ALL'
+                      ? 'همه فرم‌ها'
+                      : `${toPersianDigits(selectedFormIds.length)} فرم مجاز`}
+                  </span>
+                </div>
+                <p className="text-[10px] text-indigo-700/80 mt-0.5">
+                  مشخص کنید این کاربر در پنل ادمین دقیقاً فهرست متقاضیان کدام فرم‌ها را ببیند.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3.5 space-y-3 bg-white">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                  formScope === 'ALL'
+                    ? 'bg-emerald-50/70 border-emerald-300 shadow-2xs'
+                    : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="formAccessScope"
+                  checked={formScope === 'ALL'}
+                  onChange={() => setFormAccessScope('ALL')}
+                  className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-900">
+                    دسترسی به فهرست همه فرم‌ها
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                    کاربر می‌تواند فهرست فرم درخواست عمومی و تمامی فرم‌های فعلی و آینده را ببیند.
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                  formScope === 'SELECTED'
+                    ? 'bg-indigo-50/80 border-indigo-400 shadow-2xs'
+                    : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="formAccessScope"
+                  checked={formScope === 'SELECTED'}
+                  onChange={() => setFormAccessScope('SELECTED')}
+                  className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
+                />
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-900">
+                    فقط فهرست فرم‌های انتخاب‌شده زیر
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                    محدودسازی کاربر به مشاهده و بررسی فهرست یک یا چند فرم مشخص (بقیه فرم‌ها مخفی می‌شوند).
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            {formScope === 'SELECTED' && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    فرم‌های مجاز برای مشاهده فهرست متقاضیان ({toPersianDigits(availableForms.length + 1)} فرم موجود):
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => selectAllFormsInList(true)}
+                      className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      انتخاب همه فرم‌ها
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectAllFormsInList(false)}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      پاک کردن انتخاب
+                    </button>
+                  </div>
+                </div>
+
+                {selectedFormIds.length === 0 && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                    هنوز هیچ فرمی انتخاب نشده است؛ در این حالت کاربر به فهرست هیچ فرمی دسترسی نخواهد داشت.
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-0.5">
+                  {/* Public Request Form Checkbox */}
+                  <label
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                      selectedFormIds.includes('PUBLIC')
+                        ? 'bg-emerald-50/70 border-emerald-300'
+                        : 'bg-slate-50/50 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedFormIds.includes('PUBLIC')}
+                      onChange={() => toggleFormId('PUBLIC')}
+                      className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <FileText className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span className="text-[11px] font-bold text-slate-900 truncate">
+                          {publicFormTitle || 'فرم درخواست عمومی (اصلی)'}
+                        </span>
+                      </div>
+                      <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                        فرم اصلی سامانه (/form)
+                      </span>
+                    </div>
+                  </label>
+
+                  {/* Custom Forms Checkboxes */}
+                  {availableForms.map((cf) => {
+                    const checked = selectedFormIds.includes(cf.id);
+                    return (
+                      <label
+                        key={cf.id}
+                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                          checked
+                            ? 'bg-indigo-50/70 border-indigo-300'
+                            : 'bg-slate-50/50 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleFormId(cf.id)}
+                          className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <ClipboardList className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                            <span className="text-[11px] font-bold text-slate-900 truncate">
+                              {cf.title}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                cf.isActive
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {cf.isActive ? 'فعال' : 'غیرفعال'}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {toPersianDigits(cf.submissionsCount ?? 0)} متقاضی
+                            </span>
+                            <span className="font-mono text-[9px] text-slate-400 dir-ltr truncate max-w-[110px]">
+                              /{cf.slug}
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -294,11 +541,17 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
   );
 };
 
-export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
+export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [passwordResets, setPasswordResets] = useState<PasswordResetRecord[]>([]);
+  const [availableForms, setAvailableForms] = useState<CustomForm[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
+
+  const publicFormTitle = useMemo(
+    () => parsePublicFormSchema(config?.publicFormConfig).title || 'فرم درخواست عمومی (اصلی)',
+    [config?.publicFormConfig]
+  );
 
   const canGrantSmsTemplates =
     isMainAdmin(currentUser) || hasPermission(currentUser, 'manageSmsTemplates');
@@ -334,12 +587,14 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [uList, rList] = await Promise.all([
+      const [uList, rList, fList] = await Promise.all([
         api.getUsers(),
-        api.getPasswordResets(),
+        api.getPasswordResets().catch(() => [] as PasswordResetRecord[]),
+        api.getForms('picker').catch(() => [] as CustomForm[]),
       ]);
       setUsers(uList);
       setPasswordResets(rList);
+      setAvailableForms(Array.isArray(fList) ? fList : []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -353,7 +608,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
     setPhone('');
     setPassword('');
     setRole('کارشناس مددکاری');
-    setPerms({ ...ROLE_PRESETS[0].perms, manageSmsTemplates: false });
+    setPerms({
+      ...ROLE_PRESETS[0].perms,
+      manageSmsTemplates: false,
+      formAccessScope: 'ALL',
+      allowedFormIds: [],
+    });
     setCreateError('');
     setShowCreateModal(true);
   };
@@ -363,11 +623,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
     setCreateError('');
     setSubmitting(true);
     try {
-      const sanitizedPerms: UserPermissions = {
-        ...EMPTY_PERMISSIONS,
-        ...perms,
-        manageSmsTemplates: canGrantSmsTemplates ? Boolean(perms.manageSmsTemplates) : false,
-      };
+      const sanitizedPerms = sanitizePermissionsPayload(perms, canGrantSmsTemplates, false);
       await api.createUser({
         name: name.trim(),
         username: username.trim(),
@@ -402,16 +658,14 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
     setEditError('');
     setEditSubmitting(true);
     try {
-      const sanitizedPerms: UserPermissions = {
-        ...EMPTY_PERMISSIONS,
-        ...editPerms,
-        manageSmsTemplates:
-          editingUser.username === 'admin'
-            ? true
-            : canGrantSmsTemplates
-            ? Boolean(editPerms.manageSmsTemplates)
-            : false,
-      };
+      const sanitizedPerms =
+        editingUser.username === 'admin'
+          ? normalizePermissionsForEdit(editPerms, true)
+          : sanitizePermissionsPayload(
+              editPerms,
+              canGrantSmsTemplates,
+              Boolean(editingUser.perms?.manageSmsTemplates === true)
+            );
 
       const payload: any = {
         name: editName.trim(),
@@ -467,6 +721,13 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
 
     const normalized = normalizePermissionsForEdit(u.perms, false);
     const totalActive = ALL_PERMISSION_KEYS.filter((k) => Boolean(normalized[k])).length;
+    const isRestrictedForms = normalized.formAccessScope === 'SELECTED';
+    const allowedIds = Array.isArray(normalized.allowedFormIds) ? normalized.allowedFormIds : [];
+    const allowedTitles = allowedIds.map((fid) => {
+      if (fid === 'PUBLIC') return publicFormTitle;
+      const found = availableForms.find((f) => f.id === fid);
+      return found ? found.title : fid;
+    });
 
     const activeGroupBadges = PERMISSION_GROUPS.map((g) => {
       const count = g.items.filter((item) => Boolean(normalized[item.key])).length;
@@ -475,8 +736,23 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
 
     return (
       <div className="space-y-1.5">
-        <div className="text-[10px] font-bold text-slate-500">
-          {toPersianDigits(totalActive)} از {toPersianDigits(ALL_PERMISSION_KEYS.length)} مجوز فعال
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-slate-500">
+          <span>
+            {toPersianDigits(totalActive)} از {toPersianDigits(ALL_PERMISSION_KEYS.length)} مجوز فعال
+          </span>
+          <span>•</span>
+          {isRestrictedForms ? (
+            <span
+              className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold"
+              title={allowedTitles.join(' • ') || 'هیچ فرمی انتخاب نشده'}
+            >
+              فهرست فرم‌ها: محدود به {toPersianDigits(allowedIds.length)} فرم
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
+              فهرست همه فرم‌ها
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap gap-1 max-w-md">
           {activeGroupBadges.length === 0 ? (
@@ -518,7 +794,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
               مدیریت پرسنل و تعیین دقیق سطوح دسترسی (RBAC)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              برای هر کاربر می‌توانید مجوزهای بخش متقاضیان، کانال‌های ارتباط با مددجو (زنگوله/پیامک مجاز/پوش)، فرم‌ساز، طرح‌ها، مالی و تنظیمات را به‌صورت ریزبه‌ریز تعیین کنید.
+              برای هر کاربر می‌توانید علاوه بر مجوزهای هر بخش، دقیقاً مشخص کنید فهرست کدام فرم‌ها (فرم عمومی یا هر یک از فرم‌های سفارشی) برای او نمایش داده شود.
             </p>
           </div>
         </div>
@@ -558,7 +834,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
                 <th className="py-3.5 px-4">مشخصات کاربر</th>
                 <th className="py-3.5 px-4">نام کاربری / موبایل</th>
                 <th className="py-3.5 px-4">نقش سازمانی</th>
-                <th className="py-3.5 px-4">خلاصه مجوزهای فعال</th>
+                <th className="py-3.5 px-4">خلاصه مجوزهای فعال و فرم‌ها</th>
                 <th className="py-3.5 px-4 text-center">عملیات</th>
               </tr>
             </thead>
@@ -704,8 +980,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
 
       {/* Create New User Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto my-auto">
+        <div className="fixed inset-0 z-50 !m-0 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
@@ -716,7 +992,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
                     تعریف کاربر جدید با سطوح دسترسی اختصاصی
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    اطلاعات هویتی را وارد کرده و دقیقاً مجوزهای مورد نیاز را تیک بزنید.
+                    اطلاعات هویتی را وارد کرده و دقیقاً مجوزها و فرم‌های مجاز را انتخاب کنید.
                   </p>
                 </div>
               </div>
@@ -815,6 +1091,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
                   setPerms(nextPerms);
                 }}
                 canGrantSmsTemplates={canGrantSmsTemplates}
+                availableForms={availableForms}
+                publicFormTitle={publicFormTitle}
               />
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -841,8 +1119,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
 
       {/* Edit User Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto my-auto">
+        <div className="fixed inset-0 z-50 !m-0 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
@@ -853,7 +1131,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
                     ویرایش اطلاعات و دسترسی‌های کاربر: {editingUser.name} (@{editingUser.username})
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    تغییرات دسترسی بلافاصله پس از ذخیره روی نشست کاربر اعمال می‌شود.
+                    تغییرات دسترسی و فرم‌های مجاز بلافاصله پس از ذخیره روی نشست کاربر اعمال می‌شود.
                   </p>
                 </div>
               </div>
@@ -947,6 +1225,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser }) => {
                 }}
                 canGrantSmsTemplates={canGrantSmsTemplates}
                 isTargetMainAdmin={editingUser.username === 'admin'}
+                availableForms={availableForms}
+                publicFormTitle={publicFormTitle}
               />
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">

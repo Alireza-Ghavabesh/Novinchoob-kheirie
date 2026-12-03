@@ -62,6 +62,11 @@ input::file-selector-button {
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
   header, footer, .no-print {
     display: none !important;
   }
@@ -69,6 +74,22 @@ input::file-selector-button {
     background: white !important;
     color: black !important;
   }
+
+  /* Isolated A4 official voucher printing (hides entire app root & portals except #print-voucher-sheet) */
+  body.printing-voucher > *:not(#print-voucher-sheet) {
+    display: none !important;
+  }
+  body.printing-voucher #print-voucher-sheet {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #0f172a !important;
+  }
+
   .printable-area {
     box-shadow: none !important;
     border: none !important;

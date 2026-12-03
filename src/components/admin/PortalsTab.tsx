@@ -16,13 +16,15 @@ import {
   UserCheck,
   Sparkles,
 } from 'lucide-react';
-import { LoginPortal } from '../../types';
+import { LoginPortal, StaffUser } from '../../types';
 import { api } from '../../services/api';
+import { hasPermission } from '../../utils/permissions';
 import { LOGIN_THEMES, LoginThemeConfig, getLoginTheme } from '../../utils/loginThemes';
 import { toPersianDigits } from '../../utils/persian';
 
 interface PortalsTabProps {
   portals: LoginPortal[];
+  currentUser?: StaffUser;
   onRefresh: () => void | Promise<void>;
   onOpenProgramParticipants?: (programId: number) => void;
 }
@@ -71,9 +73,11 @@ function slugifyInput(raw: string): string {
 
 export const PortalsTab: React.FC<PortalsTabProps> = ({
   portals,
+  currentUser,
   onRefresh,
   onOpenProgramParticipants,
 }) => {
+  const canManagePortals = !currentUser || hasPermission(currentUser, 'managePortals');
   const [modalOpen, setModalOpen] = useState(false);
   const [draft, setDraft] = useState<PortalDraft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
@@ -213,14 +217,16 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>ایجاد صفحه ورود اختصاصی جدید</span>
-        </button>
+        {canManagePortals && (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>ایجاد صفحه ورود اختصاصی جدید</span>
+          </button>
+        )}
       </div>
 
       {/* How-it-works quick guide */}
@@ -246,14 +252,16 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
           <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
             می‌توانید برای دوره‌های آموزشی، رویدادها یا گروه‌های خاص یک صفحه ورود جداگانه با ظاهر و متن دلخواه بسازید تا مخاطبان آن گروه جدا از مددجویان عمومی وارد شوند.
           </p>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>ساخت اولین صفحه ورود اختصاصی</span>
-          </button>
+          {canManagePortals && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>ساخت اولین صفحه ورود اختصاصی</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -367,25 +375,27 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                 </div>
 
                 {/* Card Footer Actions */}
-                <div className="px-5 py-3 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(portal)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 text-xs font-bold text-slate-700 transition cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>ویرایش ظاهر و تنظیمات</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(portal)}
-                    disabled={deletingId === portal.id}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40"
-                    title="حذف صفحه ورود اختصاصی"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+                {canManagePortals && (
+                  <div className="px-5 py-3 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(portal)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 text-xs font-bold text-slate-700 transition cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>ویرایش ظاهر و تنظیمات</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(portal)}
+                      disabled={deletingId === portal.id}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40"
+                      title="حذف صفحه ورود اختصاصی"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}

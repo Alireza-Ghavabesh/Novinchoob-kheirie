@@ -10,16 +10,21 @@ import {
 import {
   formatToman,
   numberToPersianWords,
+  toEnglishDigits,
   toPersianDigits,
   getTodayShamsi,
 } from '../../utils/persian';
 import {
   EntityDefinition,
-  formatBytesCompact,
+  buildMergedFormFieldsForView,
   formatEntityRowSummary,
+  getInspectionBadgeStyle,
   getSubmittedFiles,
+  parseFormPrintConfig,
+  parseInspectionOptionsList,
   parsePublicFormSchema,
   parseSubmittedCustomFields,
+  resolveInspectionDropdownOptions,
 } from '../../utils/publicFormConfig';
 import {
   DynamicFieldRenderer,
@@ -33,18 +38,10 @@ import {
   AlertTriangle,
   XCircle,
   RotateCcw,
-  Printer,
   Trash2,
   Eye,
   FileSpreadsheet,
-  Calendar,
-  Phone,
-  User,
-  Home,
-  Users,
-  CreditCard,
   Building,
-  ExternalLink,
   Bell,
   MessageSquare,
   Smartphone,
@@ -53,10 +50,15 @@ import {
   FileText,
   RefreshCw,
   ShieldAlert,
+  Save,
+  Printer,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
+import { canAccessForm, hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
 import { CustomFormApplicantsPanel } from './CustomFormApplicantsPanel';
+import { TablePagination } from './TablePagination';
+import { MergedFormFieldsView } from './MergedFormFieldsView';
+import { PrintVoucherSheet, buildPublicRequestPrintableRows } from './PrintVoucherSheet';
 
 interface RequestsTabProps {
   requests: BeneficiaryRequest[];
@@ -112,6 +114,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [catFilter, setCatFilter] = useState('ALL');
+  const [inspectionFilter, setInspectionFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Approval Modal State
   const [approveModalReq, setApproveModalReq] = useState<BeneficiaryRequest | null>(null);
@@ -144,6 +149,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
   // Details & Printable Voucher Modal
   const [viewDetailsReq, setViewDetailsReq] = useState<BeneficiaryRequest | null>(null);
+  const [detailInspectionInput, setDetailInspectionInput] = useState<string>('انجام نشده');
+  const [detailProposedBudgetInput, setDetailProposedBudgetInput] = useState<string>('');
+  const [detailReviewSaving, setDetailReviewSaving] = useState(false);
+  const [detailReviewMsg, setDetailReviewMsg] = useState('');
+  const [detailReviewError, setDetailReviewError] = useState('');
+  const [printingReq, setPrintingReq] = useState(false);
 
   // Create Manual Request Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -176,6 +187,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   // Granular Permissions
   const canCreate = hasPermission(currentUser, 'createRequest');
   const canDecide = hasPermission(currentUser, 'decideInbox');
+  const canEditInspection = hasPermission(currentUser, 'editInspectionStatus') || canDecide;
+  const canEditProposedBudget = hasPermission(currentUser, 'editProposedBudget') || canDecide;
   const canDelete = hasPermission(currentUser, 'deleteInbox');
   const canExport = hasPermission(currentUser, 'exportInbox');
   const canSendBell = hasPermission(currentUser, 'sendBeneficiaryBell');
@@ -183,9 +196,32 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const canSendPush = hasPermission(currentUser, 'sendBeneficiaryPush');
   const canSendAnyNotify = canSendBell || canSendSms || canSendPush;
 
+  // Per-form list access scoping
+  const canAccessPublicForm = canAccessForm(currentUser, 'PUBLIC');
+  const visibleCustomForms = useMemo(
+    () => customForms.filter((f) => canAccessForm(currentUser, f.id)),
+    [customForms, currentUser]
+  );
+
+  useEffect(() => {
+    if (activeFormId === 'PUBLIC') {
+      if (!canAccessPublicForm) {
+        if (visibleCustomForms.length > 0) setActiveFormId(visibleCustomForms[0].id);
+        else if (!loadingForms) setActiveFormId('NONE');
+      }
+    } else if (activeFormId === 'NONE') {
+      if (canAccessPublicForm) setActiveFormId('PUBLIC');
+      else if (visibleCustomForms.length > 0) setActiveFormId(visibleCustomForms[0].id);
+    } else if (!visibleCustomForms.some((f) => f.id === activeFormId)) {
+      if (canAccessPublicForm) setActiveFormId('PUBLIC');
+      else if (visibleCustomForms.length > 0) setActiveFormId(visibleCustomForms[0].id);
+      else if (!loadingForms) setActiveFormId('NONE');
+    }
+  }, [activeFormId, canAccessPublicForm, visibleCustomForms, loadingForms]);
+
   const selectedCustomForm = useMemo(
-    () => customForms.find((f) => f.id === activeFormId) || null,
-    [customForms, activeFormId]
+    () => visibleCustomForms.find((f) => f.id === activeFormId) || null,
+    [visibleCustomForms, activeFormId]
   );
 
   const handleSubmissionCountChange = useCallback((formId: string, count: number) => {
@@ -206,21 +242,98 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
     .filter((r) => r.status === 'APPROVED')
     .reduce((sum, r) => sum + r.approvedAmount, 0);
 
+  const configuredInspectionOptions = useMemo(
+    () => parseInspectionOptionsList(formSchema.inspectionOptions),
+    [formSchema.inspectionOptions]
+  );
+
+  const inspectionFilterOptions = useMemo(() => {
+    const extra = requests
+      .map((r) => String(r.inspectionStatus || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set([...configuredInspectionOptions, ...extra]));
+  }, [configuredInspectionOptions, requests]);
+
+  useEffect(() => {
+    if (!viewDetailsReq) return;
+    setDetailInspectionInput(
+      viewDetailsReq.inspectionStatus || configuredInspectionOptions[0] || 'انجام نشده'
+    );
+    setDetailProposedBudgetInput(
+      viewDetailsReq.proposedBudget !== null && viewDetailsReq.proposedBudget !== undefined
+        ? String(viewDetailsReq.proposedBudget)
+        : ''
+    );
+    setDetailReviewMsg('');
+    setDetailReviewError('');
+  }, [viewDetailsReq?.id, configuredInspectionOptions]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, statusFilter, catFilter, inspectionFilter, pageSize]);
+
   // Filtered requests
-  const filteredRequests = requests.filter((r) => {
-    if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
-    if (catFilter !== 'ALL' && r.cat !== catFilter) return false;
-    if (searchTerm.trim()) {
-      const q = searchTerm.trim().toLowerCase();
-      const match =
-        r.name.toLowerCase().includes(q) ||
-        r.nid.includes(q) ||
-        r.phone.includes(q) ||
-        r.trackingCode.toLowerCase().includes(q);
-      if (!match) return false;
+  const filteredRequests = useMemo(() => {
+    return requests.filter((r) => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (catFilter !== 'ALL' && r.cat !== catFilter) return false;
+      if (inspectionFilter !== 'ALL') {
+        const curInsp = String(r.inspectionStatus || 'انجام نشده').trim() || 'انجام نشده';
+        if (curInsp !== inspectionFilter) return false;
+      }
+      if (searchTerm.trim()) {
+        const q = searchTerm.trim().toLowerCase();
+        const match =
+          r.name.toLowerCase().includes(q) ||
+          r.nid.includes(q) ||
+          r.phone.includes(q) ||
+          r.trackingCode.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+  }, [requests, statusFilter, catFilter, inspectionFilter, searchTerm]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginatedRequests = useMemo(
+    () => filteredRequests.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredRequests, safePage, pageSize]
+  );
+
+  const handleSaveDetailReview = async () => {
+    if (!viewDetailsReq || (!canEditInspection && !canEditProposedBudget)) return;
+    let parsedBudget: number | null | undefined = undefined;
+    if (canEditProposedBudget) {
+      const rawBudget = toEnglishDigits(detailProposedBudgetInput).replace(/,/g, '').trim();
+      if (rawBudget !== '') {
+        const numVal = Number(rawBudget);
+        if (isNaN(numVal) || !isFinite(numVal) || numVal < 0) {
+          setDetailReviewError('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+          return;
+        }
+        parsedBudget = Math.round(numVal);
+      } else {
+        parsedBudget = null;
+      }
     }
-    return true;
-  });
+    setDetailReviewSaving(true);
+    setDetailReviewError('');
+    setDetailReviewMsg('');
+    try {
+      const payload: { inspectionStatus?: string; proposedBudget?: number | null } = {};
+      if (canEditInspection) payload.inspectionStatus = detailInspectionInput;
+      if (canEditProposedBudget) payload.proposedBudget = parsedBudget;
+      const updated = await api.updateRequest(viewDetailsReq.id, payload);
+      setViewDetailsReq(updated);
+      setDetailReviewMsg('تغییرات ارزیابی با موفقیت ذخیره شد.');
+      onRefresh();
+    } catch (err: any) {
+      setDetailReviewError(err.message || 'خطا در ذخیره وضعیت بازرسی و بودجه پیشنهادی');
+    } finally {
+      setDetailReviewSaving(false);
+    }
+  };
 
   // Actions
   const handleOpenApprove = (req: BeneficiaryRequest) => {
@@ -505,8 +618,10 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       'مسکن',
       'موضوع نیاز',
       'مبلغ درخواستی',
+      'بودجه پیشنهادی (تومان)',
       'مبلغ مصوب',
       'وضعیت',
+      'وضعیت بازرسی میدانی',
       'تاریخ مصوبه',
       'تاییدکننده',
       'فیلدهای تکمیلی',
@@ -537,8 +652,10 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         r.housing,
         r.cat,
         r.requestedAmount,
+        r.proposedBudget !== null && r.proposedBudget !== undefined ? r.proposedBudget : '',
         r.approvedAmount,
         r.status,
+        r.inspectionStatus || 'انجام نشده',
         r.approvedDate || '',
         r.approvedBy || '',
         extras,
@@ -555,13 +672,6 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
-
-  const printVoucher = (req: BeneficiaryRequest) => {
-    setViewDetailsReq(req);
-    setTimeout(() => {
-      window.print();
-    }, 300);
   };
 
   const selectedNotifySmsTpl = useMemo(
@@ -585,7 +695,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
               فهرست متقاضیان بر اساس فرم‌های سامانه
             </span>
             <span className="text-[11px] text-slate-400 hidden sm:inline">
-              ({toPersianDigits(customForms.length + 1)} فهرست مجزا)
+              ({toPersianDigits(visibleCustomForms.length + (canAccessPublicForm ? 1 : 0))} فهرست مجاز)
             </span>
           </div>
           <button
@@ -602,30 +712,32 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Main Public Request Form Tab */}
-          <button
-            type="button"
-            onClick={() => setActiveFormId('PUBLIC')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              activeFormId === 'PUBLIC'
-                ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-900'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5 shrink-0" />
-            <span>{formSchema.title || 'فرم درخواست عمومی (اصلی)'}</span>
-            <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+          {canAccessPublicForm && (
+            <button
+              type="button"
+              onClick={() => setActiveFormId('PUBLIC')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
                 activeFormId === 'PUBLIC'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-emerald-100 text-emerald-800'
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-900'
               }`}
             >
-              {toPersianDigits(requests.length)}
-            </span>
-          </button>
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>{formSchema.title || 'فرم درخواست عمومی (اصلی)'}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                  activeFormId === 'PUBLIC'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {toPersianDigits(requests.length)}
+              </span>
+            </button>
+          )}
 
-          {/* Dynamic Tabs for Every Custom Form Built in Form Builder */}
-          {customForms.map((cf) => {
+          {/* Dynamic Tabs for Permitted Custom Forms */}
+          {visibleCustomForms.map((cf) => {
             const isSelected = activeFormId === cf.id;
             return (
               <button
@@ -655,8 +767,18 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         </div>
       </div>
 
-      {/* Render Custom Form Applicants List if a Custom Form is Selected */}
-      {activeFormId !== 'PUBLIC' && selectedCustomForm ? (
+      {/* Render Empty State when no forms are assigned, or Custom Form List, or Public Form List */}
+      {!canAccessPublicForm && visibleCustomForms.length === 0 && !loadingForms ? (
+        <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2">
+          <ShieldAlert className="w-9 h-9 text-amber-500 mx-auto" />
+          <p className="text-sm font-bold text-slate-800">
+            هیچ فهرست فرمی برای مشاهده به حساب کاربری شما اختصاص داده نشده است.
+          </p>
+          <p className="text-xs text-slate-500">
+            برای دسترسی به فهرست متقاضیان، از مدیر کل بخواهید فرم یا فرم‌های مجاز را در تنظیمات کاربر شما فعال کند.
+          </p>
+        </div>
+      ) : activeFormId !== 'PUBLIC' && selectedCustomForm ? (
         <CustomFormApplicantsPanel
           key={selectedCustomForm.id}
           form={selectedCustomForm}
@@ -665,7 +787,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           smsTemplates={smsTemplates}
           onSubmissionCountChange={handleSubmissionCountChange}
         />
-      ) : (
+      ) : canAccessPublicForm ? (
         <>
       {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -751,6 +873,20 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             ))}
           </select>
 
+          {/* Inspection Status Filter */}
+          <select
+            value={inspectionFilter}
+            onChange={(e) => setInspectionFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 outline-none bg-white max-w-[180px] truncate"
+          >
+            <option value="ALL">همه وضعیت‌های بازرسی</option>
+            {inspectionFilterOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                بازرسی: {opt}
+              </option>
+            ))}
+          </select>
+
           {/* Export CSV */}
           {canExport && (
             <button
@@ -786,21 +922,25 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 <th className="py-3.5 px-4">سرپرستی و مسکن</th>
                 <th className="py-3.5 px-4">موضوع نیاز</th>
                 <th className="py-3.5 px-4">مبلغ درخواستی / مصوب</th>
+                <th className="py-3.5 px-4">بودجه پیشنهادی</th>
                 <th className="py-3.5 px-4">وضعیت</th>
+                <th className="py-3.5 px-4">وضعیت بازرسی میدانی</th>
                 <th className="py-3.5 px-4 text-center">عملیات کمیسیون</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                  <td colSpan={9} className="py-8 text-center text-slate-400">
                     پرونده‌ای مطابق با فیلترهای انتخابی یافت نشد.
                   </td>
                 </tr>
               ) : (
-                filteredRequests.map((req) => (
+                paginatedRequests.map((req) => {
+                  const inspText = req.inspectionStatus || 'انجام نشده';
+                  return (
                   <tr key={req.id} className="hover:bg-slate-50/70 transition">
-                    <td className="py-3.5 px-4 font-mono font-bold text-slate-800">
+                    <td className="py-3.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">
                       {req.trackingCode}
                     </td>
 
@@ -823,11 +963,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     <td className="py-3.5 px-4">
                       <span className="font-medium text-slate-800">{req.cat}</span>
                       <p className="text-[11px] text-slate-500 line-clamp-1 max-w-xs">
-                        {req.desc}
+                        {req.desc && req.desc !== '-' ? req.desc : 'ثبت نشده'}
                       </p>
                     </td>
 
-                    <td className="py-3.5 px-4">
+                    <td className="py-3.5 px-4 whitespace-nowrap">
                       <div className="text-slate-500 text-[11px]">
                         درخواستی: {formatToman(req.requestedAmount)}
                       </div>
@@ -840,7 +980,18 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                       )}
                     </td>
 
-                    <td className="py-3.5 px-4">
+                    {/* Proposed Budget (strictly read-only in table; editable ONLY inside Eye modal) */}
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      {req.proposedBudget !== null && req.proposedBudget !== undefined ? (
+                        <span className="font-bold text-emerald-800">
+                          {formatToman(req.proposedBudget)} تومان
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">ثبت نشده</span>
+                      )}
+                    </td>
+
+                    <td className="py-3.5 px-4 whitespace-nowrap">
                       {req.status === 'APPROVED' && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
                           <CheckCircle className="w-3.5 h-3.5" />
@@ -866,13 +1017,23 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                       )}
                     </td>
 
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${getInspectionBadgeStyle(
+                          inspText
+                        )}`}
+                      >
+                        {inspText}
+                      </span>
+                    </td>
+
                     <td className="py-3.5 px-4">
                       <div className="flex items-center justify-center gap-1">
-                        {/* View & Print */}
+                        {/* View Details */}
                         <button
                           onClick={() => setViewDetailsReq(req)}
-                          title="مشاهده جزئیات و چاپ حواله"
-                          className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-slate-100 rounded-lg transition"
+                          title="مشاهده تمام مشخصات، بازرسی میدانی و بودجه پیشنهادی"
+                          className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-slate-100 rounded-lg transition cursor-pointer"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
@@ -945,11 +1106,24 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+
+        <TablePagination
+          totalItems={filteredRequests.length}
+          currentPage={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setPage(1);
+          }}
+          itemLabel="پرونده"
+        />
       </div>
 
       {/* Approval Modal */}
@@ -1373,7 +1547,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       {/* Details & Printable Voucher Modal */}
       {viewDetailsReq && (
         <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
-          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden printable-area">
+          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6">
             {/* Header Voucher */}
             <div className="border-b-2 border-slate-800 pb-4 flex items-center justify-between">
@@ -1397,37 +1571,97 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
               </div>
             </div>
 
-            {/* Grid of Details */}
+            {/* Grid of ALL Built-in Details */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs bg-slate-50 p-4 rounded-2xl border border-slate-200">
               <div>
-                <span className="text-slate-500 block">نام متقاضی:</span>
-                <span className="font-bold text-slate-900">{viewDetailsReq.name}</span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">کد ملی:</span>
-                <span className="font-bold text-slate-900 font-mono">
-                  {toPersianDigits(viewDetailsReq.nid)}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">شماره همراه:</span>
-                <span className="font-bold text-slate-900 font-mono">
-                  {toPersianDigits(viewDetailsReq.phone)}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">وضعیت سرپرستی:</span>
-                <span className="font-bold text-slate-900">{viewDetailsReq.guardian}</span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">تعداد افراد عائله:</span>
+                <span className="text-slate-500 block">{formSchema.builtin.nameLabel}:</span>
                 <span className="font-bold text-slate-900">
-                  {toPersianDigits(viewDetailsReq.dependents)} نفر
+                  {viewDetailsReq.name || 'ثبت نشده'}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block">وضعیت مسکن:</span>
-                <span className="font-bold text-slate-900">{viewDetailsReq.housing}</span>
+                <span className="text-slate-500 block">{formSchema.builtin.nidLabel}:</span>
+                <span className="font-bold text-slate-900 font-mono">
+                  {viewDetailsReq.nid ? toPersianDigits(viewDetailsReq.nid) : 'ثبت نشده'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">{formSchema.builtin.phoneLabel}:</span>
+                <span className="font-bold text-slate-900 font-mono">
+                  {viewDetailsReq.phone ? toPersianDigits(viewDetailsReq.phone) : 'ثبت نشده'}
+                </span>
+              </div>
+              {(formSchema.builtin.showBirthDate ||
+                (viewDetailsReq.birthDate && viewDetailsReq.birthDate !== '-')) && (
+                <div>
+                  <span className="text-slate-500 block">{formSchema.builtin.birthDateLabel}:</span>
+                  <span className="font-bold text-slate-900 font-mono">
+                    {viewDetailsReq.birthDate && viewDetailsReq.birthDate !== '-'
+                      ? toPersianDigits(viewDetailsReq.birthDate)
+                      : 'ثبت نشده'}
+                  </span>
+                </div>
+              )}
+              {(formSchema.builtin.showGuardian ||
+                (viewDetailsReq.guardian && viewDetailsReq.guardian !== '-')) && (
+                <div>
+                  <span className="text-slate-500 block">{formSchema.builtin.guardianLabel}:</span>
+                  <span className="font-bold text-slate-900">
+                    {viewDetailsReq.guardian && viewDetailsReq.guardian !== '-'
+                      ? viewDetailsReq.guardian
+                      : 'ثبت نشده'}
+                  </span>
+                </div>
+              )}
+              {(formSchema.builtin.showDependents || viewDetailsReq.dependents > 0) && (
+                <div>
+                  <span className="text-slate-500 block">{formSchema.builtin.dependentsLabel}:</span>
+                  <span className="font-bold text-slate-900">
+                    {toPersianDigits(viewDetailsReq.dependents)} نفر
+                  </span>
+                </div>
+              )}
+              {(formSchema.builtin.showHousing ||
+                (viewDetailsReq.housing && viewDetailsReq.housing !== '-')) && (
+                <div>
+                  <span className="text-slate-500 block">{formSchema.builtin.housingLabel}:</span>
+                  <span className="font-bold text-slate-900">
+                    {viewDetailsReq.housing && viewDetailsReq.housing !== '-'
+                      ? viewDetailsReq.housing
+                      : 'ثبت نشده'}
+                  </span>
+                </div>
+              )}
+              {(formSchema.builtin.showRequestedAmount || viewDetailsReq.requestedAmount > 0) && (
+                <div>
+                  <span className="text-slate-500 block">
+                    {formSchema.builtin.requestedAmountLabel}:
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    {viewDetailsReq.requestedAmount > 0
+                      ? `${formatToman(viewDetailsReq.requestedAmount)} تومان`
+                      : 'ثبت نشده'}
+                  </span>
+                </div>
+              )}
+              <div>
+                <span className="text-slate-500 block">وضعیت بازرسی میدانی:</span>
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 mt-0.5 rounded-full border text-[11px] font-bold ${getInspectionBadgeStyle(
+                    viewDetailsReq.inspectionStatus
+                  )}`}
+                >
+                  {viewDetailsReq.inspectionStatus || 'انجام نشده'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">بودجه پیشنهادی:</span>
+                <span className="font-bold text-emerald-800">
+                  {viewDetailsReq.proposedBudget !== null &&
+                  viewDetailsReq.proposedBudget !== undefined
+                    ? `${formatToman(viewDetailsReq.proposedBudget)} تومان`
+                    : 'ثبت نشده'}
+                </span>
               </div>
             </div>
 
@@ -1435,8 +1669,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             <div className="space-y-3 text-xs">
               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
                 <div className="flex justify-between items-center mb-1">
-                  <span className="font-bold text-emerald-900">موضوع نیاز و سرفصل مصوب:</span>
-                  <span className="text-emerald-800 font-semibold">{viewDetailsReq.cat}</span>
+                  <span className="font-bold text-emerald-900">
+                    {formSchema.builtin.catLabel}:
+                  </span>
+                  <span className="text-emerald-800 font-semibold">
+                    {viewDetailsReq.cat || 'ثبت نشده'}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center text-sm font-black text-emerald-950 pt-2 border-t border-emerald-200/60">
                   <span>مبلغ مصوب قابل پرداخت:</span>
@@ -1449,118 +1687,145 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 )}
               </div>
 
-              {viewDetailsReq.desc && viewDetailsReq.desc !== '-' && (
+              {(formSchema.builtin.showDesc ||
+                (viewDetailsReq.desc && viewDetailsReq.desc !== '-')) && (
                 <div>
-                  <span className="font-semibold text-slate-700 block mb-1">شرح وضعیت و نیاز:</span>
-                  <p className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 leading-relaxed">
-                    {viewDetailsReq.desc}
+                  <span className="font-semibold text-slate-700 block mb-1">
+                    {formSchema.builtin.descLabel}:
+                  </span>
+                  <p className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 leading-relaxed whitespace-pre-wrap">
+                    {viewDetailsReq.desc && viewDetailsReq.desc !== '-'
+                      ? viewDetailsReq.desc
+                      : 'ثبت نشده'}
                   </p>
                 </div>
               )}
 
-              {viewDetailsReq.address && viewDetailsReq.address !== '-' && (
+              {(formSchema.builtin.showAddress ||
+                (viewDetailsReq.address && viewDetailsReq.address !== '-')) && (
                 <div>
-                  <span className="font-semibold text-slate-700 block mb-1">آدرس سکونت:</span>
-                  <p className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800">
-                    {viewDetailsReq.address}
+                  <span className="font-semibold text-slate-700 block mb-1">
+                    {formSchema.builtin.addressLabel}:
+                  </span>
+                  <p className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 whitespace-pre-wrap">
+                    {viewDetailsReq.address && viewDetailsReq.address !== '-'
+                      ? viewDetailsReq.address
+                      : 'ثبت نشده'}
                   </p>
                 </div>
               )}
 
               {(() => {
-                const customItems = parseSubmittedCustomFields(viewDetailsReq.customFields);
-                if (customItems.length === 0) return null;
+                const mergedCustom = buildMergedFormFieldsForView(
+                  formSchema.customFields,
+                  parseSubmittedCustomFields(viewDetailsReq.customFields)
+                );
+                if (mergedCustom.length === 0) return null;
                 return (
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                     <span className="font-bold text-slate-800 block text-xs border-b border-slate-200 pb-1.5">
-                      اطلاعات تکمیلی و موجودیت‌های ثبت‌شده در فرم
+                      تمام فیلدهای سفارشی، مدارک و موجودیت‌های فرم
                     </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      {customItems.map((item) => {
-                        const files = item.type === 'file' ? getSubmittedFiles(item) : [];
-                        return item.type === 'entity_list' && Array.isArray(item.items) ? (
-                          <div
-                            key={item.id}
-                            className="sm:col-span-2 bg-white p-3 rounded-xl border border-emerald-200 space-y-2"
-                          >
-                            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                              <span className="font-bold text-emerald-900">{item.label}</span>
-                              <span className="text-[11px] text-emerald-700 font-semibold">
-                                {toPersianDigits(item.items.length)} مورد
-                              </span>
-                            </div>
-                            {item.items.length === 0 ? (
-                              <span className="text-slate-400 text-[11px]">موردی ثبت نشده</span>
-                            ) : (
-                              <div className="space-y-2">
-                                {item.items.map((row, rIdx) => (
-                                  <div
-                                    key={rIdx}
-                                    className="p-2.5 rounded-lg bg-emerald-50/40 border border-emerald-100 grid grid-cols-1 sm:grid-cols-3 gap-2"
-                                  >
-                                    {Object.entries(row).map(([k, v]) => (
-                                      <div key={k}>
-                                        <span className="text-[10px] text-slate-500 block">
-                                          {k}:
-                                        </span>
-                                        <span className="font-bold text-slate-900">{v || '-'}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ) : item.type === 'file' && files.length > 0 ? (
-                          <div
-                            key={item.id}
-                            className={`bg-white p-2.5 rounded-xl border border-indigo-200 space-y-2 ${
-                              files.length > 1 ? 'sm:col-span-2' : ''
-                            }`}
-                          >
-                            <span className="text-slate-500 block text-[11px]">{item.label}:</span>
-                            <div className="space-y-1.5">
-                              {files.map((f, fIdx) => (
-                                <div
-                                  key={`${f.fileUrl}-${fIdx}`}
-                                  className="flex items-center justify-between gap-2 bg-indigo-50/50 border border-indigo-100 px-2.5 py-1.5 rounded-lg"
-                                >
-                                  <div className="min-w-0">
-                                    <span className="font-bold text-slate-900 truncate block">
-                                      {f.fileName || 'فایل پیوست'}
-                                    </span>
-                                    {f.fileSize ? (
-                                      <span className="text-[10px] text-slate-500">
-                                        {formatBytesCompact(f.fileSize)}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <a
-                                    href={f.fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                    <span>مشاهده</span>
-                                  </a>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div key={item.id} className="bg-white p-2.5 rounded-xl border border-slate-200/80">
-                            <span className="text-slate-500 block text-[11px] mb-0.5">{item.label}:</span>
-                            <span className="font-bold text-slate-900 whitespace-pre-wrap">
-                              {item.value || '-'}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <MergedFormFieldsView items={mergedCustom} />
                   </div>
                 );
               })()}
+
+              {/* Admin Field Inspection & Proposed Budget Control (Editable ONLY inside Eye popup by permitted staff) */}
+              {(canEditInspection || canEditProposedBudget) && (
+                <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-3 no-print">
+                  <div className="flex items-center justify-between gap-2 border-b border-indigo-200/80 pb-2">
+                    <span className="font-extrabold text-indigo-950 text-xs">
+                      ارزیابی بازرسی میدانی و تعیین بودجه پیشنهادی (ویژه کارشناس مجاز)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {canEditInspection && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          وضعیت بازرسی میدانی
+                        </label>
+                        <select
+                          value={detailInspectionInput}
+                          onChange={(e) => setDetailInspectionInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          {resolveInspectionDropdownOptions(
+                            formSchema.inspectionOptions,
+                            detailInspectionInput
+                          ).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {canEditProposedBudget && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          بودجه پیشنهادی (تومان)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={detailProposedBudgetInput}
+                          onChange={(e) => setDetailProposedBudgetInput(e.target.value)}
+                          placeholder="مثلاً 5000000 (اختیاری)"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                        />
+                        {(() => {
+                          const n = Number(
+                            toEnglishDigits(detailProposedBudgetInput).replace(/,/g, '').trim()
+                          );
+                          if (
+                            detailProposedBudgetInput.trim() !== '' &&
+                            !isNaN(n) &&
+                            isFinite(n) &&
+                            n >= 0
+                          ) {
+                            return (
+                              <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                معادل: {numberToPersianWords(Math.round(n))}
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
+                    )}
+                  </div>
+
+                  {detailReviewError && (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                      {detailReviewError}
+                    </div>
+                  )}
+
+                  {detailReviewMsg && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold flex items-center gap-1.5">
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{detailReviewMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={detailReviewSaving}
+                      onClick={handleSaveDetailReview}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>
+                        {detailReviewSaving ? 'در حال ذخیره...' : 'ذخیره ارزیابی پرونده'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {viewDetailsReq.note && (
                 <div>
@@ -1572,57 +1837,90 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
               )}
             </div>
 
-            {/* Official Signature Lines */}
-            <div className="pt-6 border-t-2 border-dashed border-slate-300 grid grid-cols-3 gap-4 text-center text-xs">
-              <div className="space-y-8">
-                <span className="text-slate-600 block">کارشناس مددکاری</span>
-                <span className="text-[11px] text-slate-400 block">امضاء و اثر انگشت</span>
-              </div>
-              <div className="space-y-8">
-                <span className="text-slate-600 block">مسئول امور مالی</span>
-                <span className="text-[11px] text-slate-400 block">مهر و امضاء</span>
-              </div>
-              <div className="space-y-8">
-                <span className="text-slate-600 block">مدیر عامل مؤسسه</span>
-                <span className="text-[11px] text-slate-400 block">مهر خیریه</span>
-              </div>
-            </div>
-
             {/* Buttons */}
             <div className="flex flex-wrap justify-between items-center gap-3 pt-4 border-t border-slate-100 no-print">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = viewDetailsReq;
-                  setViewDetailsReq(null);
-                  openNotifyModal(target);
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold rounded-xl transition cursor-pointer"
-              >
-                <Bell className="w-4 h-4 text-amber-700" />
-                <span>ارسال پیام / اعلان به مددجو</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {canSendAnyNotify && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewDetailsReq;
+                      setViewDetailsReq(null);
+                      openNotifyModal(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    <Bell className="w-4 h-4 text-amber-700" />
+                    <span>ارسال پیام / اعلان به مددجو</span>
+                  </button>
+                )}
+
+                {(() => {
+                  const pCfg = parseFormPrintConfig(
+                    formSchema.printConfig,
+                    'حواله رسمی و برگ مصوبه کمیسیون مددکاری'
+                  );
+                  if (!pCfg.enabled) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setPrintingReq(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4 text-amber-300" />
+                      <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                    </button>
+                  );
+                })()}
+              </div>
+
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setViewDetailsReq(null)}
-                  className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-xl"
+                  className="px-5 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
                 >
                   بستن
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="flex items-center gap-2 px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>چاپ حواله رسمی</span>
                 </button>
               </div>
             </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Isolated Official A4 Print Voucher Sheet */}
+      {viewDetailsReq && (
+        <PrintVoucherSheet
+          active={printingReq}
+          onAfterPrint={() => setPrintingReq(false)}
+          config={config}
+          printConfig={parseFormPrintConfig(
+            formSchema.printConfig,
+            'حواله رسمی و برگ مصوبه کمیسیون مددکاری'
+          )}
+          formTitle={formSchema.title}
+          trackingCode={viewDetailsReq.trackingCode}
+          createdAtLabel={
+            viewDetailsReq.createdAt
+              ? new Date(viewDetailsReq.createdAt).toLocaleDateString('fa-IR')
+              : viewDetailsReq.approvedDate || undefined
+          }
+          statusLabel={
+            viewDetailsReq.status === 'APPROVED'
+              ? 'تأیید و مصوب شده'
+              : viewDetailsReq.status === 'NEEDS_INFO'
+              ? 'نقص مدارک / نیازمند اصلاح'
+              : viewDetailsReq.status === 'REJECTED'
+              ? 'رد شده'
+              : 'در انتظار بررسی'
+          }
+          approvedAmount={viewDetailsReq.approvedAmount}
+          inspectionStatus={viewDetailsReq.inspectionStatus}
+          proposedBudget={viewDetailsReq.proposedBudget}
+          note={viewDetailsReq.note}
+          rows={buildPublicRequestPrintableRows(viewDetailsReq, formSchema)}
+        />
       )}
 
       {/* Manual Request Modal */}
@@ -1819,7 +2117,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         </div>
       )}
         </>
-      )}
+      ) : null}
     </div>
   );
 };

@@ -24,8 +24,12 @@ import {
   FileText,
   Sparkles,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   Bell,
   Smartphone,
+  ListChecks,
+  Printer,
 } from 'lucide-react';
 import {
   AppConfig,
@@ -40,21 +44,33 @@ import {
   CUSTOM_FORM_STATUS_LABELS,
   CustomFormField,
   CustomFormSmsRule,
+  DEFAULT_INSPECTION_OPTIONS,
   EntityDefinition,
+  FormPrintConfig,
+  buildMergedFormFieldsForView,
+  createDefaultFormPrintConfig,
   createPublicRequestFormTemplateFields,
-  formatBytesCompact,
   formatEntityRowSummary,
+  getCustomFormPrintableFields,
+  getInspectionBadgeStyle,
   getSubmittedFiles,
   parseCustomFormSmsRules,
+  parseFormPrintConfig,
+  parseInspectionOptionsList,
   parsePublicFormSchema,
+  resolveInspectionDropdownOptions,
 } from '../../utils/publicFormConfig';
 import { api } from '../../services/api';
-import { toPersianDigits } from '../../utils/persian';
-import { hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
+import { formatToman, numberToPersianWords, toEnglishDigits, toPersianDigits } from '../../utils/persian';
+import { canAccessForm, hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
 import { EntitiesManagerSection } from './EntitiesManagerSection';
 import { FormFieldsEditor } from './FormFieldsEditor';
 import { FormSmsRulesSection } from './FormSmsRulesSection';
+import { FormPrintSettingsSection } from './FormPrintSettingsSection';
+import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 import { PublicFormBuilderSection } from './PublicFormBuilderSection';
+import { MergedFormFieldsView } from './MergedFormFieldsView';
+import { TablePagination } from './TablePagination';
 
 interface FormsTabProps {
   currentUser?: StaffUser;
@@ -83,12 +99,23 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   onRefreshCategories,
   onConfigUpdated,
 }) => {
+  const canViewForms = !currentUser || hasPermission(currentUser, 'viewForms') || hasPermission(currentUser, 'manageForms');
   const canManageForms = !currentUser || hasPermission(currentUser, 'manageForms');
+  const canManageEntities = !currentUser || hasPermission(currentUser, 'manageEntities') || canManageForms;
+  const canDecideSub = !currentUser || hasPermission(currentUser, 'decideInbox') || canManageForms;
+  const canEditInspection = !currentUser || hasPermission(currentUser, 'editInspectionStatus') || canDecideSub;
+  const canEditProposedBudget = !currentUser || hasPermission(currentUser, 'editProposedBudget') || canDecideSub;
+  const canDeleteSub = !currentUser || hasPermission(currentUser, 'deleteInbox') || canManageForms;
+  const canExportSubs = !currentUser || hasPermission(currentUser, 'exportInbox');
+  const canAccessPublicForm = !currentUser || canManageForms || canAccessForm(currentUser, 'PUBLIC');
   const canSendBell = !currentUser || hasPermission(currentUser, 'sendBeneficiaryBell');
   const canSendSms = !currentUser || hasPermission(currentUser, 'sendBeneficiarySms');
   const canSendPush = !currentUser || hasPermission(currentUser, 'sendBeneficiaryPush');
+  const canNotifyAny = canSendBell || canSendSms || canSendPush;
 
-  const [subTab, setSubTab] = useState<'forms' | 'entities'>('forms');
+  const [subTab, setSubTab] = useState<'forms' | 'entities'>(() =>
+    canViewForms ? 'forms' : canManageEntities ? 'entities' : 'forms'
+  );
   const [editingPublicForm, setEditingPublicForm] = useState(false);
   const [copiedPublicForm, setCopiedPublicForm] = useState(false);
   const [togglingPublicPortal, setTogglingPublicPortal] = useState(false);
@@ -115,15 +142,27 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const [showInBeneficiaryPortal, setShowInBeneficiaryPortal] = useState(false);
   const [maxFileSizeMB, setMaxFileSizeMB] = useState<number>(5);
   const [smsRules, setSmsRules] = useState<CustomFormSmsRule[]>([]);
+  const [inspectionOptions, setInspectionOptions] = useState<string[]>([
+    ...DEFAULT_INSPECTION_OPTIONS,
+  ]);
+  const [newInspectionOpt, setNewInspectionOpt] = useState('');
   const [fields, setFields] = useState<CustomFormField[]>([]);
+  const [printConfig, setPrintConfig] = useState<FormPrintConfig>(() =>
+    createDefaultFormPrintConfig('حواله رسمی و برگ مشخصات پرونده')
+  );
   const [savingForm, setSavingForm] = useState(false);
+  const [printingSub, setPrintingSub] = useState(false);
 
   // Submissions Viewer State
   const [viewingForm, setViewingForm] = useState<CustomForm | null>(null);
   const [submissions, setSubmissions] = useState<CustomFormSubmission[]>([]);
   const [subsLoading, setSubsLoading] = useState(false);
+  const [subsPage, setSubsPage] = useState(1);
+  const [subsPageSize, setSubsPageSize] = useState(10);
   const [selectedSub, setSelectedSub] = useState<CustomFormSubmission | null>(null);
   const [subNoteInput, setSubNoteInput] = useState('');
+  const [subInspectionInput, setSubInspectionInput] = useState<string>(DEFAULT_INSPECTION_OPTIONS[0]);
+  const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
   const [subSendSms, setSubSendSms] = useState(true);
   const [subSendInApp, setSubSendInApp] = useState(true);
@@ -170,7 +209,10 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setShowInBeneficiaryPortal(false);
     setMaxFileSizeMB(5);
     setSmsRules([]);
+    setInspectionOptions([...DEFAULT_INSPECTION_OPTIONS]);
+    setNewInspectionOpt('');
     setFields([]);
+    setPrintConfig(createDefaultFormPrintConfig('حواله رسمی و برگ مشخصات پرونده'));
     setErrorMsg('');
   };
 
@@ -250,9 +292,49 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setShowInBeneficiaryPortal(Boolean(f.showInBeneficiaryPortal));
     setMaxFileSizeMB(typeof f.maxFileSizeMB === 'number' && f.maxFileSizeMB > 0 ? f.maxFileSizeMB : 5);
     setSmsRules(parseCustomFormSmsRules(f.smsRules));
+    setInspectionOptions(parseInspectionOptionsList(f.inspectionOptions));
+    setNewInspectionOpt('');
     setFields(Array.isArray(f.fields) ? JSON.parse(JSON.stringify(f.fields)) : []);
+    setPrintConfig(
+      parseFormPrintConfig(
+        f.printConfig,
+        f.title ? `حواله رسمی و برگ مشخصات ${f.title}` : 'حواله رسمی و برگ مشخصات پرونده'
+      )
+    );
     setErrorMsg('');
     setShowEditor(true);
+  };
+
+  const addInspectionOption = () => {
+    const val = newInspectionOpt.trim();
+    if (!val) return;
+    if (inspectionOptions.includes(val)) {
+      setErrorMsg('این گزینه وضعیت بازرسی قبلاً اضافه شده است.');
+      return;
+    }
+    setErrorMsg('');
+    setInspectionOptions((prev) => [...prev, val]);
+    setNewInspectionOpt('');
+  };
+
+  const moveInspectionOption = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= inspectionOptions.length) return;
+    setInspectionOptions((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(nextIdx, 0, item);
+      return next;
+    });
+  };
+
+  const removeInspectionOption = (idx: number) => {
+    if (inspectionOptions.length <= 1) {
+      setErrorMsg('حداقل یک گزینه برای وضعیت بازرسی میدانی باید وجود داشته باشد.');
+      return;
+    }
+    setErrorMsg('');
+    setInspectionOptions((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -277,7 +359,12 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         showInBeneficiaryPortal,
         maxFileSizeMB: Math.min(25, Math.max(1, Math.round(Number(maxFileSizeMB) || 5))),
         smsRules,
+        inspectionOptions: parseInspectionOptionsList(inspectionOptions),
         fields,
+        printConfig: parseFormPrintConfig(
+          printConfig,
+          title.trim() ? `حواله رسمی و برگ مشخصات ${title.trim()}` : 'حواله رسمی و برگ مشخصات پرونده'
+        ),
       };
       if (editingFormId) {
         await api.updateForm(editingFormId, payload);
@@ -319,6 +406,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const openSubmissions = async (f: CustomForm) => {
     setViewingForm(f);
     setSubsLoading(true);
+    setSubsPage(1);
     setSelectedSub(null);
     try {
       const list = await api.getFormSubmissions(f.id);
@@ -354,6 +442,13 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setSelectedSub(sub);
     setSubStatusInput(sub.status || 'NEW');
     setSubNoteInput(sub.note || '');
+    const defaultInsp = parseInspectionOptionsList(viewingForm?.inspectionOptions)[0] || 'انجام نشده';
+    setSubInspectionInput(sub.inspectionStatus || defaultInsp);
+    setSubProposedBudgetInput(
+      sub.proposedBudget !== null && sub.proposedBudget !== undefined
+        ? String(sub.proposedBudget)
+        : ''
+    );
     setSubExpertMsgInput(sub.expertMessage || '');
     setSubSendSms(true);
     setSubSendInApp(canSendBell);
@@ -361,6 +456,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setSubSmsTemplateId(smsTemplates[0]?.id ?? '');
     setSubSendPush(canSendPush);
     setSubFeedback('');
+    setErrorMsg('');
   };
 
   const handleUpdateSubmission = async () => {
@@ -369,16 +465,34 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       setErrorMsg('برای ارسال پیامک، انتخاب یکی از متن‌های مجاز ثبت‌شده توسط ادمین الزامی است.');
       return;
     }
+
+    let parsedBudget: number | null | undefined = undefined;
+    if (canEditProposedBudget) {
+      const rawBudget = toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim();
+      if (rawBudget !== '') {
+        const numBudget = Number(rawBudget);
+        if (isNaN(numBudget) || !isFinite(numBudget) || numBudget < 0) {
+          setErrorMsg('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+          return;
+        }
+        parsedBudget = Math.round(numBudget);
+      } else {
+        parsedBudget = null;
+      }
+    }
+
     setSavingSub(true);
     setSubFeedback('');
     setErrorMsg('');
     try {
       const hasMsg = Boolean(subExpertMsgInput.trim());
       const updated = await api.updateFormSubmission(selectedSub.id, {
-        status: subStatusInput,
-        note: subNoteInput,
-        expertMessage: subExpertMsgInput,
-        sendSms: subSendSms,
+        status: canDecideSub ? subStatusInput : undefined,
+        note: canDecideSub ? subNoteInput : undefined,
+        inspectionStatus: canEditInspection ? subInspectionInput : undefined,
+        proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
+        expertMessage: canNotifyAny || canDecideSub ? subExpertMsgInput : undefined,
+        sendSms: canDecideSub ? subSendSms : false,
         sendInApp: canSendBell && hasMsg ? subSendInApp : false,
         sendDirectSms: canSendSms ? subSendDirectSms : false,
         smsTemplateId: subSendDirectSms && subSmsTemplateId ? Number(subSmsTemplateId) : null,
@@ -387,7 +501,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
       setSelectedSub(updated);
 
-      const parts: string[] = ['وضعیت و پیغام کارشناس ذخیره شد'];
+      const parts: string[] = ['تغییرات پرونده با موفقیت ثبت شد'];
       if (updated.notificationResult?.inApp?.created) {
         parts.push('در زنگوله پروفایل مددجو ثبت شد');
       }
@@ -439,7 +553,18 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       }
       return str;
     };
-    const headers = ['کد پیگیری', 'مددجو', 'موبایل حساب', 'وضعیت', 'تاریخ ثبت', 'پاسخ‌ها', 'پیغام کارشناس', 'یادداشت'];
+    const headers = [
+      'کد پیگیری',
+      'نام مددجو',
+      'موبایل حساب',
+      'وضعیت',
+      'وضعیت بازرسی میدانی',
+      'بودجه پیشنهادی (تومان)',
+      'تاریخ ثبت',
+      'پاسخ‌ها',
+      'پیغام کارشناس',
+      'یادداشت',
+    ];
     const rows = submissions.map((s) => {
       const joinedData = (s.data || [])
         .map((item) => {
@@ -463,6 +588,8 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         s.beneficiary?.fullName || '-',
         s.beneficiary?.phone || '-',
         CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
+        s.inspectionStatus || 'انجام نشده',
+        s.proposedBudget !== null && s.proposedBudget !== undefined ? s.proposedBudget : '',
         new Date(s.createdAt).toLocaleDateString('fa-IR'),
         joinedData,
         s.expertMessage || '',
@@ -485,40 +612,44 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       {/* Sub-navigation Bar */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setSubTab('forms');
-              setEditingPublicForm(false);
-            }}
-            className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              subTab === 'forms'
-                ? 'bg-white text-emerald-800 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <ClipboardList className="w-4 h-4 text-emerald-600" />
-            <span>فرم‌ها و صفحات اختصاصی</span>
-          </button>
+          {canViewForms && (
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('forms');
+                setEditingPublicForm(false);
+              }}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                subTab === 'forms'
+                  ? 'bg-white text-emerald-800 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 text-emerald-600" />
+              <span>فرم‌ها و صفحات اختصاصی</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setSubTab('entities');
-              setEditingPublicForm(false);
-            }}
-            className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              subTab === 'entities'
-                ? 'bg-white text-emerald-800 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Layers className="w-4 h-4 text-teal-600" />
-            <span>بانک موجودیت‌ها ({toPersianDigits(entities.length)})</span>
-          </button>
+          {canManageEntities && (
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('entities');
+                setEditingPublicForm(false);
+              }}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                subTab === 'entities'
+                  ? 'bg-white text-emerald-800 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-4 h-4 text-teal-600" />
+              <span>بانک موجودیت‌ها ({toPersianDigits(entities.length)})</span>
+            </button>
+          )}
         </div>
 
-        {subTab === 'forms' && !editingPublicForm && (
+        {subTab === 'forms' && !editingPublicForm && canManageForms && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -554,12 +685,12 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         </div>
       )}
 
-      {subTab === 'entities' ? (
+      {subTab === 'entities' && canManageEntities ? (
         <EntitiesManagerSection
           entities={entities}
           onRefreshEntities={onRefreshEntities}
         />
-      ) : editingPublicForm ? (
+      ) : editingPublicForm && canManageForms ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-white text-slate-900 rounded-2xl p-4 shadow-sm border border-slate-200">
             <div className="flex items-center gap-2.5">
@@ -589,18 +720,27 @@ export const FormsTab: React.FC<FormsTabProps> = ({
             entities={entities}
             onConfigUpdated={onConfigUpdated}
             onRefreshCategories={onRefreshCategories}
-            onOpenEntitiesTab={() => {
-              setEditingPublicForm(false);
-              setSubTab('entities');
-            }}
+            onOpenEntitiesTab={
+              canManageEntities
+                ? () => {
+                    setEditingPublicForm(false);
+                    setSubTab('entities');
+                  }
+                : undefined
+            }
           />
         </div>
-      ) : (
+      ) : (() => {
+        const visibleForms = canManageForms
+          ? forms
+          : forms.filter((f) => canAccessForm(currentUser, f.id));
+        const totalFormsCount = visibleForms.length + (canAccessPublicForm ? 1 : 0);
+        return (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h4 className="font-bold text-sm text-slate-800 flex items-center gap-2">
               <ClipboardList className="w-4 h-4 text-emerald-600" />
-              <span>فهرست فرم‌های سامانه ({toPersianDigits(forms.length + 1)})</span>
+              <span>فهرست فرم‌های سامانه ({toPersianDigits(totalFormsCount)})</span>
             </h4>
           </div>
 
@@ -611,7 +751,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Public Charity Request Form Card — Exact same visual style as custom forms */}
-              {(() => {
+              {canAccessPublicForm && (() => {
                 const publicSchema = parsePublicFormSchema(config?.publicFormConfig);
                 const publicFormUrl =
                   typeof window !== 'undefined' ? `${window.location.origin}/form` : '/form';
@@ -796,7 +936,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 );
               })()}
 
-              {forms.map((f) => {
+              {visibleForms.map((f) => {
                   const sharePath = `/forms/${f.slug}`;
                   const fullUrl =
                     typeof window !== 'undefined' ? `${window.location.origin}${sharePath}` : sharePath;
@@ -982,7 +1122,8 @@ export const FormsTab: React.FC<FormsTabProps> = ({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Form Builder Modal */}
       {showEditor &&
@@ -1193,11 +1334,120 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 />
               </div>
 
+              {/* Editable Field Inspection Status Options for this form */}
+              <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-200/80 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <ListChecks className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <div>
+                      <h4 className="font-bold text-slate-900 text-xs sm:text-sm">
+                        ۳. گزینه‌های «وضعیت بازرسی میدانی» مخصوص این فرم
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        کارشناس مددکاری هنگام بررسی هر متقاضی در فهرست این فرم، وضعیت بازرسی میدانی را از این لیست انتخاب می‌کند.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInspectionOptions([...DEFAULT_INSPECTION_OPTIONS])}
+                    className="text-[11px] text-indigo-700 hover:text-indigo-900 font-semibold cursor-pointer self-start sm:self-center shrink-0"
+                  >
+                    بازگردانی پیش‌فرض
+                  </button>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newInspectionOpt}
+                    onChange={(e) => setNewInspectionOpt(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addInspectionOption();
+                      }
+                    }}
+                    placeholder="گزینه جدید وضعیت بازرسی (مثلاً: نیازمند بازدید مجدد...)"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={addInspectionOption}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>افزودن</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-0.5">
+                  {inspectionOptions.map((opt, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200"
+                    >
+                      <input
+                        type="text"
+                        value={opt}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setInspectionOptions((prev) =>
+                            prev.map((item, i) => (i === idx ? val : item))
+                          );
+                        }}
+                        className="flex-1 px-2 py-1 rounded-lg border border-transparent hover:border-slate-200 focus:border-indigo-400 outline-none text-slate-800 font-medium text-xs"
+                      />
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveInspectionOption(idx, -1)}
+                          className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
+                          title="انتقال به بالا"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === inspectionOptions.length - 1}
+                          onClick={() => moveInspectionOption(idx, 1)}
+                          className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
+                          title="انتقال به پایین"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeInspectionOption(idx)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer"
+                          title="حذف گزینه"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {/* Dynamic Per-Form SMS Rules */}
               <FormSmsRulesSection
                 fields={fields}
                 rules={smsRules}
                 onChange={setSmsRules}
+              />
+
+              {/* Dedicated Per-Form Official Print Settings */}
+              <FormPrintSettingsSection
+                value={printConfig}
+                defaultDocumentTitle={
+                  title.trim()
+                    ? `حواله رسمی و برگ مشخصات ${title.trim()}`
+                    : 'حواله رسمی و برگ مشخصات پرونده'
+                }
+                availableFields={getCustomFormPrintableFields(fields)}
+                onChange={setPrintConfig}
               />
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -1242,15 +1492,17 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={exportSubmissionsCsv}
-                  disabled={submissions.length === 0}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                  <span>خروجی اکسل</span>
-                </button>
+                {canExportSubs && (
+                  <button
+                    type="button"
+                    onClick={exportSubmissionsCsv}
+                    disabled={submissions.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                    <span>خروجی اکسل</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1274,59 +1526,97 @@ export const FormsTab: React.FC<FormsTabProps> = ({
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
                 {/* List */}
-                <div className="lg:col-span-2 space-y-2 max-h-[60vh] overflow-y-auto pr-1">
-                  {submissions.map((sub) => {
-                    const previewItem = (sub.data || []).find((d) => d.value && d.type !== 'entity_list');
-                    return (
-                      <div
-                        key={sub.id}
-                        onClick={() => openSubmissionDetail(sub)}
-                        className={`p-3 rounded-xl border cursor-pointer transition text-xs space-y-1.5 ${
-                          selectedSub?.id === sub.id
-                            ? 'border-emerald-500 bg-emerald-50/70'
-                            : 'border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-bold text-slate-800">
-                            {sub.trackingCode}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              sub.status === 'APPROVED' || sub.status === 'REVIEWED'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : sub.status === 'NEEDS_INFO'
-                                ? 'bg-blue-100 text-blue-800'
-                                : sub.status === 'REJECTED'
-                                ? 'bg-rose-100 text-rose-800'
-                                : sub.status === 'IN_REVIEW'
-                                ? 'bg-indigo-100 text-indigo-800'
-                                : sub.status === 'ARCHIVED'
-                                ? 'bg-slate-200 text-slate-700'
-                                : 'bg-amber-100 text-amber-800'
+                <div className="lg:col-span-2 flex flex-col gap-2">
+                  <div className="space-y-2 max-h-[54vh] overflow-y-auto pr-1">
+                    {(() => {
+                      const totalPages = Math.max(1, Math.ceil(submissions.length / subsPageSize));
+                      const safePage = Math.min(Math.max(1, subsPage), totalPages);
+                      const pagedSubs = submissions.slice(
+                        (safePage - 1) * subsPageSize,
+                        safePage * subsPageSize
+                      );
+                      return pagedSubs.map((sub) => {
+                        const previewItem = (sub.data || []).find((d) => d.value && d.type !== 'entity_list');
+                        return (
+                          <div
+                            key={sub.id}
+                            onClick={() => openSubmissionDetail(sub)}
+                            className={`p-3 rounded-xl border cursor-pointer transition text-xs space-y-1.5 ${
+                              selectedSub?.id === sub.id
+                                ? 'border-emerald-500 bg-emerald-50/70'
+                                : 'border-slate-200 hover:bg-slate-50'
                             }`}
                           >
-                            {CUSTOM_FORM_STATUS_LABELS[sub.status] || sub.status}
-                          </span>
-                        </div>
-                        {sub.beneficiary && (
-                          <div className="text-[11px] text-teal-800 font-semibold flex items-center gap-1">
-                            <UserCheck className="w-3 h-3 shrink-0" />
-                            <span>
-                              {sub.beneficiary.fullName?.trim()
-                                ? `${sub.beneficiary.fullName} (${toPersianDigits(sub.beneficiary.phone)})`
-                                : toPersianDigits(sub.beneficiary.phone)}
-                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-slate-800">
+                                {sub.trackingCode}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  sub.status === 'APPROVED' || sub.status === 'REVIEWED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : sub.status === 'NEEDS_INFO'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : sub.status === 'REJECTED'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : sub.status === 'IN_REVIEW'
+                                    ? 'bg-indigo-100 text-indigo-800'
+                                    : sub.status === 'ARCHIVED'
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {CUSTOM_FORM_STATUS_LABELS[sub.status] || sub.status}
+                              </span>
+                            </div>
+                            {sub.beneficiary && (
+                              <div className="text-[11px] text-teal-800 font-semibold flex items-center gap-1">
+                                <UserCheck className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {sub.beneficiary.fullName?.trim()
+                                    ? `${sub.beneficiary.fullName} (${toPersianDigits(sub.beneficiary.phone)})`
+                                    : toPersianDigits(sub.beneficiary.phone)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${getInspectionBadgeStyle(
+                                  sub.inspectionStatus
+                                )}`}
+                              >
+                                بازرسی: {sub.inspectionStatus || 'انجام نشده'}
+                              </span>
+                              {sub.proposedBudget !== null && sub.proposedBudget !== undefined && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                                  بودجه: {formatToman(sub.proposedBudget)} تومان
+                                </span>
+                              )}
+                            </div>
+                            {previewItem && (
+                              <p className="text-[11px] text-slate-600 truncate">
+                                {previewItem.label}: {previewItem.value}
+                              </p>
+                            )}
                           </div>
-                        )}
-                        {previewItem && (
-                          <p className="text-[11px] text-slate-600 truncate">
-                            {previewItem.label}: {previewItem.value}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
+                        );
+                      });
+                    })()}
+                  </div>
+                  <div className="rounded-xl overflow-hidden border border-slate-200">
+                    <TablePagination
+                      totalItems={submissions.length}
+                      currentPage={subsPage}
+                      pageSize={subsPageSize}
+                      onPageChange={setSubsPage}
+                      onPageSizeChange={(sz) => {
+                        setSubsPageSize(sz);
+                        setSubsPage(1);
+                      }}
+                      pageSizeOptions={[10, 20, 50]}
+                      itemLabel="پاسخ"
+                    />
+                  </div>
                 </div>
 
                 {/* Selected Detail */}
@@ -1357,105 +1647,41 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                             </span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSubmission(selectedSub.id)}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
-                          title="حذف این پاسخ"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(() => {
+                            const pCfg = parseFormPrintConfig(
+                              viewingForm.printConfig,
+                              `حواله رسمی و برگ مشخصات ${viewingForm.title}`
+                            );
+                            if (!pCfg.enabled) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setPrintingSub(true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-bold transition cursor-pointer"
+                              >
+                                <Printer className="w-3.5 h-3.5 text-amber-300" />
+                                <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                              </button>
+                            );
+                          })()}
+                          {canDeleteSub && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSubmission(selectedSub.id)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              title="حذف این پاسخ"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="space-y-2.5 max-h-[38vh] overflow-y-auto pr-1">
-                        {(selectedSub.data || []).map((item, idx) => {
-                          const files = item.type === 'file' ? getSubmittedFiles(item) : [];
-                          return (
-                            <div
-                              key={`${item.id}-${idx}`}
-                              className="bg-white p-3 rounded-xl border border-slate-200"
-                            >
-                              <span className="text-[11px] text-slate-500 block mb-1">
-                                {item.label}:
-                              </span>
-                              {item.type === 'entity_list' && Array.isArray(item.items) ? (
-                                item.items.length === 0 ? (
-                                  <span className="text-slate-400">موردی ثبت نشده</span>
-                                ) : (
-                                  <div className="space-y-2 mt-1.5">
-                                    {item.items.map((row, rIdx) => (
-                                      <div
-                                        key={rIdx}
-                                        className="p-2.5 rounded-lg bg-emerald-50/50 border border-emerald-200 grid grid-cols-1 sm:grid-cols-3 gap-2"
-                                      >
-                                        {Object.entries(row).map(([k, v]) => (
-                                          <div key={k}>
-                                            <span className="text-[10px] text-slate-500 block">
-                                              {k}:
-                                            </span>
-                                            <span className="font-bold text-slate-900">{v || '-'}</span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )
-                              ) : item.type === 'file' && files.length > 0 ? (
-                                <div className="space-y-2">
-                                  {files.map((f, fIdx) => {
-                                    const isImgFile = Boolean(
-                                      f.mimeType?.startsWith('image/') ||
-                                        /\.(jpg|jpeg|png|gif|webp)$/i.test(f.fileName || '')
-                                    );
-                                    return (
-                                      <div
-                                        key={`${f.fileUrl}-${fIdx}`}
-                                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2 rounded-lg bg-indigo-50/60 border border-indigo-200"
-                                      >
-                                        <div className="flex items-center gap-2.5 min-w-0">
-                                          {isImgFile ? (
-                                            <img
-                                              src={f.fileUrl}
-                                              alt={f.fileName || item.label}
-                                              className="w-12 h-12 rounded-lg object-cover border border-indigo-200 bg-white shrink-0"
-                                            />
-                                          ) : (
-                                            <div className="w-10 h-10 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                                              <FileText className="w-5 h-5" />
-                                            </div>
-                                          )}
-                                          <div className="min-w-0">
-                                            <span className="font-bold text-slate-900 block truncate">
-                                              {f.fileName || 'فایل پیوست'}
-                                            </span>
-                                            {f.fileSize ? (
-                                              <span className="text-[10px] text-slate-500">
-                                                {formatBytesCompact(f.fileSize)}
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                        </div>
-                                        <a
-                                          href={f.fileUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0"
-                                        >
-                                          <ExternalLink className="w-3.5 h-3.5" />
-                                          <span>مشاهده / دانلود</span>
-                                        </a>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              ) : (
-                                <span className="font-bold text-slate-900 whitespace-pre-wrap">
-                                  {item.value || '-'}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
+                      <div className="max-h-[40vh] overflow-y-auto pr-1">
+                        <MergedFormFieldsView
+                          items={buildMergedFormFieldsForView(viewingForm.fields, selectedSub.data)}
+                        />
                       </div>
 
                       {subFeedback && (
@@ -1465,166 +1691,233 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                         </div>
                       )}
 
-                      {/* Review Status & Expert Message Controls */}
+                      {/* Review Status, Field Inspection, Proposed Budget & Expert Message Controls */}
+                      {(canDecideSub || canEditInspection || canEditProposedBudget || canNotifyAny) && (
                       <div className="pt-3 border-t border-slate-200 space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block font-semibold text-slate-700 mb-1">وضعیت بررسی</label>
-                            <select
-                              value={subStatusInput}
-                              onChange={(e) =>
-                                setSubStatusInput(e.target.value as CustomFormSubmissionStatus)
-                              }
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none"
-                            >
-                              {Object.entries(CUSTOM_FORM_STATUS_LABELS).map(([k, lbl]) => (
-                                <option key={k} value={k}>
-                                  {lbl}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-slate-700 mb-1">
-                              یادداشت کوتاه وضعیت (نمایش در استعلام)
-                            </label>
-                            <input
-                              type="text"
-                              value={subNoteInput}
-                              onChange={(e) => setSubNoteInput(e.target.value)}
-                              placeholder="یادداشت اختیاری..."
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <label className="font-bold text-amber-950 flex items-center gap-1.5">
-                              <Bell className="w-3.5 h-3.5 text-amber-600" />
-                              <span>پیغام کارشناس برای مددجو (نقص مدارک / اطلاع‌رسانی):</span>
-                            </label>
-                            {selectedSub.expertMessageAt && (
-                              <span className="text-[10px] text-amber-800">
-                                آخرین ثبت توسط {selectedSub.expertMessageBy || 'کارشناس'}
-                              </span>
+                        {(canDecideSub || canEditInspection || canEditProposedBudget) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {canDecideSub && (
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">وضعیت بررسی</label>
+                                <select
+                                  value={subStatusInput}
+                                  onChange={(e) =>
+                                    setSubStatusInput(e.target.value as CustomFormSubmissionStatus)
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none"
+                                >
+                                  {Object.entries(CUSTOM_FORM_STATUS_LABELS).map(([k, lbl]) => (
+                                    <option key={k} value={k}>
+                                      {lbl}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
                             )}
-                          </div>
-                          <textarea
-                            rows={2}
-                            value={subExpertMsgInput}
-                            onChange={(e) => setSubExpertMsgInput(e.target.value)}
-                            placeholder="مثال: مدارک شما ناقص است و نیاز به بارگذاری تصویر شناسنامه دارید..."
-                            className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white outline-none focus:ring-2 focus:ring-amber-500"
-                          />
-
-                          {/* Multi-channel delivery toggles */}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                            {canSendBell && (
-                              <label className="flex items-center gap-1.5 cursor-pointer bg-white border border-amber-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-800">
+                            {canEditInspection && (
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  وضعیت بازرسی میدانی
+                                </label>
+                                <select
+                                  value={subInspectionInput}
+                                  onChange={(e) => setSubInspectionInput(e.target.value)}
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                >
+                                  {resolveInspectionDropdownOptions(
+                                    viewingForm.inspectionOptions,
+                                    subInspectionInput
+                                  ).map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                            {canEditProposedBudget && (
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  بودجه پیشنهادی (تومان)
+                                </label>
                                 <input
-                                  type="checkbox"
-                                  checked={subSendInApp}
-                                  onChange={(e) => setSubSendInApp(e.target.checked)}
-                                  className="rounded text-emerald-600"
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={subProposedBudgetInput}
+                                  onChange={(e) => setSubProposedBudgetInput(e.target.value)}
+                                  placeholder="مثلاً 5000000 (یا خالی بگذارید)"
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
                                 />
-                                <Bell className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span>زنگوله پروفایل</span>
-                              </label>
-                            )}
-
-                            {canSendSms && (
-                              <label className="flex items-center gap-1.5 cursor-pointer bg-white border border-amber-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-800">
-                                <input
-                                  type="checkbox"
-                                  checked={subSendDirectSms}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    setSubSendDirectSms(checked);
-                                    if (checked && !subSmsTemplateId && smsTemplates[0]) {
-                                      setSubSmsTemplateId(smsTemplates[0].id);
-                                    }
-                                  }}
-                                  className="rounded text-emerald-600"
-                                />
-                                <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>ارسال پیامک (متن مجاز)</span>
-                              </label>
-                            )}
-
-                            {canSendPush && (
-                              <label className="flex items-center gap-1.5 cursor-pointer bg-white border border-amber-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-800">
-                                <input
-                                  type="checkbox"
-                                  checked={subSendPush}
-                                  onChange={(e) => setSubSendPush(e.target.checked)}
-                                  className="rounded text-emerald-600"
-                                />
-                                <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                                <span>پوش نوتیفیکیشن</span>
-                              </label>
-                            )}
-                          </div>
-
-                          {/* Strict Approved SMS Template Selector */}
-                          {canSendSms && subSendDirectSms && (
-                            <div className="p-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200 space-y-2">
-                              <label className="block text-[11px] font-bold text-emerald-950">
-                                انتخاب متن مجاز پیامک (ثبت‌شده توسط مدیر کل):
-                              </label>
-                              {smsTemplates.length === 0 ? (
-                                <p className="text-[11px] text-rose-700 font-semibold">
-                                  هنوز هیچ متن پیامک مجازی در پنل پیامک ثبت نشده است.
-                                </p>
-                              ) : (
-                                <>
-                                  <select
-                                    value={subSmsTemplateId}
-                                    onChange={(e) =>
-                                      setSubSmsTemplateId(e.target.value ? Number(e.target.value) : '')
-                                    }
-                                    className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white text-[11px] font-semibold text-slate-800 outline-none"
-                                  >
-                                    <option value="">-- یک متن مجاز را انتخاب کنید --</option>
-                                    {smsTemplates.map((tpl) => (
-                                      <option key={tpl.id} value={tpl.id}>
-                                        {tpl.title}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {subSmsTemplateId && (() => {
-                                    const chosen = smsTemplates.find((t) => t.id === Number(subSmsTemplateId));
-                                    if (!chosen) return null;
+                                {(() => {
+                                  const n = Number(
+                                    toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim()
+                                  );
+                                  if (
+                                    subProposedBudgetInput.trim() !== '' &&
+                                    !isNaN(n) &&
+                                    isFinite(n) &&
+                                    n >= 0
+                                  ) {
                                     return (
-                                      <div className="p-2 rounded-lg bg-white border border-emerald-200/80 text-[11px] text-slate-700 leading-relaxed">
-                                        <span className="text-[10px] font-bold text-emerald-700 block mb-0.5">
-                                          پیش‌نمایش متن پیامک ارسالی (غیرقابل ویرایش دستی):
-                                        </span>
-                                        {renderSmsTemplatePreview(chosen.body, {
-                                          name: selectedSub.beneficiary?.fullName || 'مددجوی گرامی',
-                                          trackingCode: selectedSub.trackingCode,
-                                          formTitle: viewingForm?.title,
-                                          instName: config?.instName,
-                                        })}
-                                      </div>
+                                      <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                        معادل: {numberToPersianWords(Math.round(n))}
+                                      </span>
                                     );
-                                  })()}
-                                </>
+                                  }
+                                  return null;
+                                })()}
+                              </div>
+                            )}
+                            {canDecideSub && (
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">
+                                  یادداشت کوتاه وضعیت (نمایش در استعلام)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={subNoteInput}
+                                  onChange={(e) => setSubNoteInput(e.target.value)}
+                                  placeholder="یادداشت اختیاری..."
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {(canNotifyAny || canDecideSub) && (
+                          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="font-bold text-amber-950 flex items-center gap-1.5">
+                                <Bell className="w-3.5 h-3.5 text-amber-600" />
+                                <span>پیغام کارشناس برای مددجو (نقص مدارک / اطلاع‌رسانی):</span>
+                              </label>
+                              {selectedSub.expertMessageAt && (
+                                <span className="text-[10px] text-amber-800">
+                                  آخرین ثبت توسط {selectedSub.expertMessageBy || 'کارشناس'}
+                                </span>
                               )}
                             </div>
-                          )}
-                        </div>
+                            <textarea
+                              rows={2}
+                              value={subExpertMsgInput}
+                              onChange={(e) => setSubExpertMsgInput(e.target.value)}
+                              placeholder="مثال: مدارک شما ناقص است و نیاز به بارگذاری تصویر شناسنامه دارید..."
+                              className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white outline-none focus:ring-2 focus:ring-amber-500"
+                            />
+
+                            {/* Multi-channel delivery toggles */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                              {canSendBell && (
+                                <label className="flex items-center gap-1.5 cursor-pointer bg-white border border-amber-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-800">
+                                  <input
+                                    type="checkbox"
+                                    checked={subSendInApp}
+                                    onChange={(e) => setSubSendInApp(e.target.checked)}
+                                    className="rounded text-emerald-600"
+                                  />
+                                  <Bell className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>زنگوله پروفایل</span>
+                                </label>
+                              )}
+
+                              {canSendSms && (
+                                <label className="flex items-center gap-1.5 cursor-pointer bg-white border border-amber-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-800">
+                                  <input
+                                    type="checkbox"
+                                    checked={subSendDirectSms}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setSubSendDirectSms(checked);
+                                      if (checked && !subSmsTemplateId && smsTemplates[0]) {
+                                        setSubSmsTemplateId(smsTemplates[0].id);
+                                      }
+                                    }}
+                                    className="rounded text-emerald-600"
+                                  />
+                                  <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span>ارسال پیامک (متن مجاز)</span>
+                                </label>
+                              )}
+
+                              {canSendPush && (
+                                <label className="flex items-center gap-1.5 cursor-pointer bg-white border border-amber-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-800">
+                                  <input
+                                    type="checkbox"
+                                    checked={subSendPush}
+                                    onChange={(e) => setSubSendPush(e.target.checked)}
+                                    className="rounded text-emerald-600"
+                                  />
+                                  <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                  <span>پوش نوتیفیکیشن</span>
+                                </label>
+                              )}
+                            </div>
+
+                            {/* Strict Approved SMS Template Selector */}
+                            {canSendSms && subSendDirectSms && (
+                              <div className="p-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200 space-y-2">
+                                <label className="block text-[11px] font-bold text-emerald-950">
+                                  انتخاب متن مجاز پیامک (ثبت‌شده توسط مدیر کل):
+                                </label>
+                                {smsTemplates.length === 0 ? (
+                                  <p className="text-[11px] text-rose-700 font-semibold">
+                                    هنوز هیچ متن پیامک مجازی در پنل پیامک ثبت نشده است.
+                                  </p>
+                                ) : (
+                                  <>
+                                    <select
+                                      value={subSmsTemplateId}
+                                      onChange={(e) =>
+                                        setSubSmsTemplateId(e.target.value ? Number(e.target.value) : '')
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white text-[11px] font-semibold text-slate-800 outline-none"
+                                    >
+                                      <option value="">-- یک متن مجاز را انتخاب کنید --</option>
+                                      {smsTemplates.map((tpl) => (
+                                        <option key={tpl.id} value={tpl.id}>
+                                          {tpl.title}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {subSmsTemplateId && (() => {
+                                      const chosen = smsTemplates.find((t) => t.id === Number(subSmsTemplateId));
+                                      if (!chosen) return null;
+                                      return (
+                                        <div className="p-2 rounded-lg bg-white border border-emerald-200/80 text-[11px] text-slate-700 leading-relaxed">
+                                          <span className="text-[10px] font-bold text-emerald-700 block mb-0.5">
+                                            پیش‌نمایش متن پیامک ارسالی (غیرقابل ویرایش دستی):
+                                          </span>
+                                          {renderSmsTemplatePreview(chosen.body, {
+                                            name: selectedSub.beneficiary?.fullName || 'مددجوی گرامی',
+                                            trackingCode: selectedSub.trackingCode,
+                                            formTitle: viewingForm?.title,
+                                            instName: config?.instName,
+                                          })}
+                                        </div>
+                                      );
+                                    })()}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <label className="flex items-center gap-2 cursor-pointer text-slate-700 text-[11px]">
-                            <input
-                              type="checkbox"
-                              checked={subSendSms}
-                              onChange={(e) => setSubSendSms(e.target.checked)}
-                              className="rounded text-emerald-600"
-                            />
-                            <span>اجرای قوانین پیامک متصل به رویداد (در صورت تعریف)</span>
-                          </label>
+                          {canDecideSub ? (
+                            <label className="flex items-center gap-2 cursor-pointer text-slate-700 text-[11px]">
+                              <input
+                                type="checkbox"
+                                checked={subSendSms}
+                                onChange={(e) => setSubSendSms(e.target.checked)}
+                                className="rounded text-emerald-600"
+                              />
+                              <span>اجرای قوانین پیامک متصل به رویداد (در صورت تعریف)</span>
+                            </label>
+                          ) : (
+                            <div />
+                          )}
 
                           <button
                             type="button"
@@ -1639,10 +1932,11 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                             ) : (
                               <Clock className="w-3.5 h-3.5 text-amber-400" />
                             )}
-                            <span>{savingSub ? 'در حال ثبت و ارسال...' : 'ذخیره وضعیت و ارسال پیام'}</span>
+                            <span>{savingSub ? 'در حال ثبت و ارسال...' : 'ذخیره تغییرات و ارسال'}</span>
                           </button>
                         </div>
                       </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1653,6 +1947,28 @@ export const FormsTab: React.FC<FormsTabProps> = ({
           </div>,
           document.body
         )}
+
+      {/* Isolated A4 Official Voucher Print for Custom Form Submission */}
+      {viewingForm && selectedSub && (
+        <PrintVoucherSheet
+          active={printingSub}
+          onAfterPrint={() => setPrintingSub(false)}
+          config={config}
+          printConfig={parseFormPrintConfig(
+            viewingForm.printConfig,
+            `حواله رسمی و برگ مشخصات ${viewingForm.title}`
+          )}
+          formTitle={viewingForm.title}
+          trackingCode={selectedSub.trackingCode}
+          createdAtLabel={new Date(selectedSub.createdAt).toLocaleDateString('fa-IR')}
+          statusLabel={CUSTOM_FORM_STATUS_LABELS[selectedSub.status] || selectedSub.status}
+          inspectionStatus={selectedSub.inspectionStatus}
+          proposedBudget={selectedSub.proposedBudget}
+          note={selectedSub.note}
+          beneficiaryInfo={selectedSub.beneficiary}
+          rows={buildCustomSubmissionPrintableRows(viewingForm.fields, selectedSub.data)}
+        />
+      )}
     </div>
   );
 };

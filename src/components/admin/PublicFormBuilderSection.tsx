@@ -27,12 +27,17 @@ import {
   BuiltinFieldsConfig,
   DEFAULT_GUARDIAN_OPTIONS,
   DEFAULT_HOUSING_OPTIONS,
+  DEFAULT_INSPECTION_OPTIONS,
   DEFAULT_PUBLIC_FORM_SCHEMA,
   EntityDefinition,
   PublicFormSchema,
+  getPublicFormPrintableFields,
+  parseFormPrintConfig,
+  parseInspectionOptionsList,
   parsePublicFormSchema,
 } from '../../utils/publicFormConfig';
 import { FormFieldsEditor } from './FormFieldsEditor';
+import { FormPrintSettingsSection } from './FormPrintSettingsSection';
 
 interface PublicFormBuilderSectionProps {
   config: AppConfig | null;
@@ -232,6 +237,7 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
   // Select options input states
   const [newGuardianOpt, setNewGuardianOpt] = useState('');
   const [newHousingOpt, setNewHousingOpt] = useState('');
+  const [newInspectionOpt, setNewInspectionOpt] = useState('');
 
   // Need Categories manager states
   const [newNeedCat, setNewNeedCat] = useState('');
@@ -311,6 +317,11 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
         ...nextSchema,
         guardianOptions: nextSchema.guardianOptions.map((o) => o.trim()).filter(Boolean),
         housingOptions: nextSchema.housingOptions.map((o) => o.trim()).filter(Boolean),
+        inspectionOptions: parseInspectionOptionsList(nextSchema.inspectionOptions),
+        printConfig: parseFormPrintConfig(
+          nextSchema.printConfig,
+          'حواله رسمی و برگ مصوبه کمیسیون مددکاری'
+        ),
       };
       const updated = await api.updateConfig({
         publicFormConfig: JSON.stringify(cleanedSchema),
@@ -338,59 +349,77 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
     }));
   };
 
-  // Manage built-in select options (guardianOptions / housingOptions)
-  const addSelectOption = (target: 'guardianOptions' | 'housingOptions') => {
-    const raw = target === 'guardianOptions' ? newGuardianOpt : newHousingOpt;
+  // Manage built-in select options (guardianOptions / housingOptions / inspectionOptions)
+  type OptionListTarget = 'guardianOptions' | 'housingOptions' | 'inspectionOptions';
+
+  const getOptionList = (s: PublicFormSchema, target: OptionListTarget): string[] => {
+    if (target === 'inspectionOptions') {
+      return Array.isArray(s.inspectionOptions) && s.inspectionOptions.length > 0
+        ? s.inspectionOptions
+        : [...DEFAULT_INSPECTION_OPTIONS];
+    }
+    return s[target];
+  };
+
+  const addSelectOption = (target: OptionListTarget) => {
+    const raw =
+      target === 'guardianOptions'
+        ? newGuardianOpt
+        : target === 'housingOptions'
+        ? newHousingOpt
+        : newInspectionOpt;
     const val = raw.trim();
     if (!val) return;
     setErrorMsg('');
-    if (schema[target].includes(val)) {
+    const currentList = getOptionList(schema, target);
+    if (currentList.includes(val)) {
       setErrorMsg('این گزینه قبلاً در لیست ثبت شده است.');
       return;
     }
     setSchema((prev) => ({
       ...prev,
-      [target]: [...prev[target], val],
+      [target]: [...getOptionList(prev, target), val],
     }));
     if (target === 'guardianOptions') setNewGuardianOpt('');
-    else setNewHousingOpt('');
+    else if (target === 'housingOptions') setNewHousingOpt('');
+    else setNewInspectionOpt('');
   };
 
   const updateSelectOption = (
-    target: 'guardianOptions' | 'housingOptions',
+    target: OptionListTarget,
     idx: number,
     nextValue: string
   ) => {
     setSchema((prev) => {
-      const list = [...prev[target]];
+      const list = [...getOptionList(prev, target)];
       list[idx] = nextValue;
       return { ...prev, [target]: list };
     });
   };
 
-  const removeSelectOption = (target: 'guardianOptions' | 'housingOptions', idx: number) => {
-    if (schema[target].length <= 1) {
-      setErrorMsg(
-        'هر لیست کشویی باید حداقل یک گزینه داشته باشد (در صورت عدم نیاز می‌توانید خود فیلد را مخفی کنید).'
-      );
+  const removeSelectOption = (target: OptionListTarget, idx: number) => {
+    const currentList = getOptionList(schema, target);
+    if (currentList.length <= 1) {
+      setErrorMsg('هر لیست گزینه‌ها باید حداقل یک گزینه داشته باشد.');
       return;
     }
     setErrorMsg('');
     setSchema((prev) => ({
       ...prev,
-      [target]: prev[target].filter((_, i) => i !== idx),
+      [target]: getOptionList(prev, target).filter((_, i) => i !== idx),
     }));
   };
 
   const moveSelectOption = (
-    target: 'guardianOptions' | 'housingOptions',
+    target: OptionListTarget,
     idx: number,
     dir: -1 | 1
   ) => {
+    const currentList = getOptionList(schema, target);
     const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= schema[target].length) return;
+    if (nextIdx < 0 || nextIdx >= currentList.length) return;
     setSchema((prev) => {
-      const list = [...prev[target]];
+      const list = [...getOptionList(prev, target)];
       const [item] = list.splice(idx, 1);
       list.splice(nextIdx, 0, item);
       return { ...prev, [target]: list };
@@ -404,6 +433,7 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
       builtin: { ...DEFAULT_PUBLIC_FORM_SCHEMA.builtin },
       guardianOptions: [...DEFAULT_GUARDIAN_OPTIONS],
       housingOptions: [...DEFAULT_HOUSING_OPTIONS],
+      inspectionOptions: [...DEFAULT_INSPECTION_OPTIONS],
       customFields: [],
     });
   };
@@ -1046,6 +1076,104 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
           </div>
         </div>
         </div>
+
+        {/* Field Inspection Status Options */}
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-200/80 pb-2.5">
+            <div className="flex items-center gap-2">
+              <ListChecks className="w-4 h-4 text-indigo-600 shrink-0" />
+              <div>
+                <h4 className="font-bold text-xs sm:text-sm text-slate-900">
+                  گزینه‌های «وضعیت بازرسی میدانی» (مخصوص بررسی کارشناسان در فهرست متقاضیان)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  کارشناس مددکاری هنگام بررسی هر پرونده در این فرم، وضعیت بازرسی میدانی را از میان این گزینه‌ها انتخاب می‌کند.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setSchema((prev) => ({
+                  ...prev,
+                  inspectionOptions: [...DEFAULT_INSPECTION_OPTIONS],
+                }))
+              }
+              className="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold transition cursor-pointer self-start sm:self-center shrink-0"
+              title="بازگردانی گزینه‌های پیش‌فرض بازرسی میدانی"
+            >
+              پیش‌فرض ({DEFAULT_INSPECTION_OPTIONS.join(' / ')})
+            </button>
+          </div>
+
+          <div className="flex gap-2 text-xs">
+            <input
+              type="text"
+              value={newInspectionOpt}
+              onChange={(e) => setNewInspectionOpt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addSelectOption('inspectionOptions');
+                }
+              }}
+              placeholder="گزینه جدید وضعیت بازرسی (مثال: نیازمند بازدید مجدد، عدم حضور متقاضی...)"
+              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => addSelectOption('inspectionOptions')}
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl flex items-center gap-1 transition cursor-pointer shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>افزودن</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5">
+            {getOptionList(schema, 'inspectionOptions').map((opt, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+              >
+                <input
+                  type="text"
+                  value={opt}
+                  onChange={(e) => updateSelectOption('inspectionOptions', idx, e.target.value)}
+                  className="flex-1 px-2 py-1 rounded-lg border border-transparent hover:border-slate-200 focus:border-indigo-400 outline-none text-slate-800 font-medium text-xs"
+                />
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveSelectOption('inspectionOptions', idx, -1)}
+                    className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
+                    title="انتقال به بالا"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === getOptionList(schema, 'inspectionOptions').length - 1}
+                    onClick={() => moveSelectOption('inspectionOptions', idx, 1)}
+                    className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
+                    title="انتقال به پایین"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeSelectOption('inspectionOptions', idx)}
+                    className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition cursor-pointer"
+                    title="حذف گزینه"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* 4. Custom & Entity Fields Builder */}
@@ -1084,6 +1212,17 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
           emptyText="هنوز فیلد سفارشی اضافه نشده است. از بخش بالا می‌توانید فیلدهای متنی، عددی، تاریخ شمسی، سلکت‌باکس، آپلود فایل یا موجودیتی به فرم اضافه کنید."
         />
       </div>
+
+      {/* 5. Official Voucher & Print Configuration */}
+      <FormPrintSettingsSection
+        sectionNumberLabel="۵."
+        value={schema.printConfig}
+        defaultDocumentTitle="حواله رسمی و برگ مصوبه کمیسیون مددکاری"
+        availableFields={getPublicFormPrintableFields(schema)}
+        onChange={(nextPrintConfig) =>
+          setSchema((prev) => ({ ...prev, printConfig: nextPrintConfig }))
+        }
+      />
 
       {/* Save Button */}
       <div className="flex items-center justify-between pt-2 border-t border-slate-100">

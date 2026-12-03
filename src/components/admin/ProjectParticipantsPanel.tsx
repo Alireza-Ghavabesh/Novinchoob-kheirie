@@ -24,10 +24,11 @@ import {
   Copy,
   Check,
   ExternalLink,
-  Paperclip,
   Power,
+  Printer,
 } from 'lucide-react';
 import {
+  AppConfig,
   CustomForm,
   CustomFormSubmission,
   LoginPortal,
@@ -38,9 +39,12 @@ import {
 import { api } from '../../services/api';
 import {
   CUSTOM_FORM_STATUS_LABELS,
-  SubmittedCustomFieldValue,
-  formatBytesCompact,
+  buildMergedFormFieldsForView,
+  getInspectionBadgeStyle,
   getSubmittedFiles,
+  parseFormPrintConfig,
+  parseInspectionOptionsList,
+  resolveInspectionDropdownOptions,
 } from '../../utils/publicFormConfig';
 import {
   CONDITION_OPERATOR_LABELS,
@@ -52,12 +56,16 @@ import {
   ProjectNotificationRule,
   ProjectRuleEvent,
 } from '../../utils/projectConditions';
-import { toPersianDigits } from '../../utils/persian';
+import { formatToman, numberToPersianWords, toEnglishDigits, toPersianDigits } from '../../utils/persian';
 import { hasPermission } from '../../utils/permissions';
+import { TablePagination } from './TablePagination';
+import { MergedFormFieldsView } from './MergedFormFieldsView';
+import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 
 interface ProjectParticipantsPanelProps {
   program: Program;
   currentUser: StaffUser;
+  config?: AppConfig | null;
   smsTemplates: SmsTemplate[];
   onBack: () => void;
   onProgramUpdated?: (updated: Program) => void;
@@ -106,6 +114,7 @@ function makeEmptyCondition(): ParticipantCondition {
 export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> = ({
   program,
   currentUser,
+  config,
   smsTemplates,
   onBack,
   onProgramUpdated,
@@ -119,15 +128,19 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [currentProgram, setCurrentProgram] = useState<Program>(program);
   const [copiedPortalLink, setCopiedPortalLink] = useState(false);
 
-  // List filters
+  // List filters & pagination
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [formFilter, setFormFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   // Detail & Review Modal
   const [detailSub, setDetailSub] = useState<CustomFormSubmission | null>(null);
   const [editStatus, setEditStatus] = useState('NEW');
+  const [editInspectionStatus, setEditInspectionStatus] = useState('انجام نشده');
+  const [editProposedBudget, setEditProposedBudget] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editExpertMsg, setEditExpertMsg] = useState('');
   const [detailSendInApp, setDetailSendInApp] = useState(true);
@@ -136,6 +149,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [detailSendPush, setDetailSendPush] = useState(false);
   const [detailSaving, setDetailSaving] = useState(false);
   const [detailFeedback, setDetailFeedback] = useState('');
+  const [printingDetail, setPrintingDetail] = useState(false);
 
   // Bulk Conditional Notification State
   const [bulkLogic, setBulkLogic] = useState<'AND' | 'OR'>('AND');
@@ -166,9 +180,16 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [rulesSaving, setRulesSaving] = useState(false);
   const [rulesFeedback, setRulesFeedback] = useState('');
 
+  const canDecide = hasPermission(currentUser, 'decideInbox') || hasPermission(currentUser, 'decideProg');
+  const canEditInspection = hasPermission(currentUser, 'editInspectionStatus') || canDecide;
+  const canEditProposedBudget = hasPermission(currentUser, 'editProposedBudget') || canDecide;
+  const canDelete = hasPermission(currentUser, 'deleteInbox') || hasPermission(currentUser, 'decideProg');
+  const canExport = hasPermission(currentUser, 'exportInbox');
+  const canManageNotif = hasPermission(currentUser, 'manageProjectNotifications');
   const canBell = hasPermission(currentUser, 'sendBeneficiaryBell');
   const canSms = hasPermission(currentUser, 'sendBeneficiarySms');
   const canPush = hasPermission(currentUser, 'sendBeneficiaryPush');
+  const canNotifyAny = canBell || canSms || canPush;
 
   const activeSmsTemplates = useMemo(
     () => smsTemplates.filter((t) => t.isActive),
@@ -220,6 +241,10 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, formFilter, pageSize, program.id]);
+
   // Filtered participants for List tab
   const filteredParticipants = useMemo(() => {
     return participants.filter((p) => {
@@ -247,6 +272,13 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     });
   }, [participants, statusFilter, formFilter, search]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginatedParticipants = useMemo(
+    () => filteredParticipants.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredParticipants, safePage, pageSize]
+  );
+
   // Live matched participants for Bulk Conditional Send tab
   const bulkMatchedParticipants = useMemo(() => {
     const idSet = bulkOnlySelected && selectedIds.length > 0 ? new Set(selectedIds) : null;
@@ -266,8 +298,16 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   }, [participants]);
 
   const openDetail = (sub: CustomFormSubmission) => {
+    const matchedForm = forms.find((f) => f.id === sub.formId);
+    const defaultInsp = parseInspectionOptionsList(matchedForm?.inspectionOptions)[0] || 'انجام نشده';
     setDetailSub(sub);
     setEditStatus(sub.status || 'NEW');
+    setEditInspectionStatus(sub.inspectionStatus || defaultInsp);
+    setEditProposedBudget(
+      sub.proposedBudget !== null && sub.proposedBudget !== undefined
+        ? String(sub.proposedBudget)
+        : ''
+    );
     setEditNote(sub.note || '');
     setEditExpertMsg(sub.expertMessage || '');
     setDetailSendInApp(canBell);
@@ -280,21 +320,39 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const handleSaveDetail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detailSub) return;
-    if (detailSendSms && !detailSmsTemplateId) {
+    if (canSms && detailSendSms && !detailSmsTemplateId) {
       setDetailFeedback('برای ارسال پیامک لطفاً یکی از متن‌های از پیش تعریف‌شده را انتخاب کنید.');
       return;
     }
+
+    let parsedBudget: number | null | undefined = undefined;
+    if (canEditProposedBudget) {
+      const rawBudget = toEnglishDigits(editProposedBudget).replace(/,/g, '').trim();
+      if (rawBudget !== '') {
+        const numVal = Number(rawBudget);
+        if (isNaN(numVal) || !isFinite(numVal) || numVal < 0) {
+          setDetailFeedback('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+          return;
+        }
+        parsedBudget = Math.round(numVal);
+      } else {
+        parsedBudget = null;
+      }
+    }
+
     setDetailSaving(true);
     setDetailFeedback('');
     try {
       const updated = await api.updateFormSubmission(detailSub.id, {
-        status: editStatus,
-        note: editNote,
-        expertMessage: editExpertMsg,
-        sendInApp: detailSendInApp && Boolean(editExpertMsg.trim()),
-        sendDirectSms: detailSendSms,
-        smsTemplateId: detailSendSms ? Number(detailSmsTemplateId) : null,
-        sendPush: detailSendPush && Boolean(editExpertMsg.trim()),
+        status: canDecide ? editStatus : undefined,
+        note: canDecide ? editNote : undefined,
+        inspectionStatus: canEditInspection ? editInspectionStatus : undefined,
+        proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
+        expertMessage: canNotifyAny || canDecide ? editExpertMsg : undefined,
+        sendInApp: canBell && detailSendInApp && Boolean(editExpertMsg.trim()),
+        sendDirectSms: canSms && detailSendSms,
+        smsTemplateId: canSms && detailSendSms ? Number(detailSmsTemplateId) : null,
+        sendPush: canPush && detailSendPush && Boolean(editExpertMsg.trim()),
       });
       setParticipants((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       setDetailSub(updated);
@@ -322,7 +380,17 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
 
   const handleExportCsv = () => {
     const fieldHeaders = availableFormFields.map((f) => f.label);
-    const headers = ['کد پیگیری', 'نام شرکت‌کننده', 'شماره موبایل', 'فرم', 'وضعیت', 'تاریخ ثبت', ...fieldHeaders];
+    const headers = [
+      'کد پیگیری',
+      'نام شرکت‌کننده',
+      'شماره موبایل',
+      'فرم',
+      'وضعیت',
+      'وضعیت بازرسی میدانی',
+      'بودجه پیشنهادی (تومان)',
+      'تاریخ ثبت',
+      ...fieldHeaders,
+    ];
     const rows = filteredParticipants.map((p) => {
       const valById = new Map<string, string>();
       for (const d of p.data || []) {
@@ -344,6 +412,8 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
         extractParticipantPhone(p),
         p.formTitle || '',
         CUSTOM_FORM_STATUS_LABELS[p.status] || p.status,
+        p.inspectionStatus || 'انجام نشده',
+        p.proposedBudget !== null && p.proposedBudget !== undefined ? p.proposedBudget : '',
         new Date(p.createdAt).toLocaleDateString('fa-IR'),
         ...availableFormFields.map((f) => valById.get(f.id) || ''),
       ];
@@ -771,30 +841,34 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
             <Users className="w-4 h-4" />
             <span>فهرست شرکت‌کنندگان ({toPersianDigits(participants.length)})</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('bulk')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              subTab === 'bulk'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Send className="w-4 h-4" />
-            <span>ارسال گروهی و شرطی پیامک / اعلان / پوش</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('rules')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              subTab === 'rules'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Zap className="w-4 h-4" />
-            <span>قوانین خودکار شرطی ({toPersianDigits(rules.length)})</span>
-          </button>
+          {canManageNotif && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubTab('bulk')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  subTab === 'bulk'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <Send className="w-4 h-4" />
+                <span>ارسال گروهی و شرطی پیامک / اعلان / پوش</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('rules')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  subTab === 'rules'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <Zap className="w-4 h-4" />
+                <span>قوانین خودکار شرطی ({toPersianDigits(rules.length)})</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -888,7 +962,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
             </div>
 
             <div className="flex items-center gap-2">
-              {selectedIds.length > 0 && (
+              {canManageNotif && selectedIds.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -902,15 +976,17 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                disabled={filteredParticipants.length === 0}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-40"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>خروجی اکسل (CSV)</span>
-              </button>
+              {canExport && (
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={filteredParticipants.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-40"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>خروجی اکسل (CSV)</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -960,17 +1036,20 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                       {forms.length > 1 && <th className="p-3 font-bold">فرم</th>}
                       <th className="p-3 font-bold">خلاصه پاسخ‌ها</th>
                       <th className="p-3 font-bold">وضعیت</th>
+                      <th className="p-3 font-bold">بازرسی میدانی</th>
+                      <th className="p-3 font-bold">بودجه پیشنهادی</th>
                       <th className="p-3 font-bold">تاریخ ثبت</th>
                       <th className="p-3 font-bold text-center">عملیات</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredParticipants.map((sub) => {
+                    {paginatedParticipants.map((sub) => {
                       const name = extractParticipantName(sub);
                       const phone = extractParticipantPhone(sub);
                       const previewFields = (sub.data || [])
                         .filter((d) => d.value && d.type !== 'file' && d.type !== 'entity_select')
                         .slice(0, 2);
+                      const inspText = sub.inspectionStatus || 'انجام نشده';
 
                       return (
                         <tr key={sub.id} className="hover:bg-slate-50/80 transition">
@@ -1023,7 +1102,25 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                               {CUSTOM_FORM_STATUS_LABELS[sub.status] || sub.status}
                             </span>
                           </td>
-                          <td className="p-3 text-slate-500">
+                          <td className="p-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${getInspectionBadgeStyle(
+                                inspText
+                              )}`}
+                            >
+                              {inspText}
+                            </span>
+                          </td>
+                          <td className="p-3 whitespace-nowrap">
+                            {sub.proposedBudget !== null && sub.proposedBudget !== undefined ? (
+                              <span className="font-bold text-emerald-800">
+                                {formatToman(sub.proposedBudget)} تومان
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">ثبت نشده</span>
+                            )}
+                          </td>
+                          <td className="p-3 text-slate-500 whitespace-nowrap">
                             {new Date(sub.createdAt).toLocaleDateString('fa-IR')}
                           </td>
                           <td className="p-3">
@@ -1036,14 +1133,16 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                                 <Eye className="w-3.5 h-3.5" />
                                 <span>بررسی و پیام</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteParticipant(sub)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="حذف ثبت‌نام"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteParticipant(sub)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="حذف ثبت‌نام"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1051,6 +1150,17 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                     })}
                   </tbody>
                 </table>
+                <TablePagination
+                  totalItems={filteredParticipants.length}
+                  currentPage={safePage}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  onPageSizeChange={(sz) => {
+                    setPageSize(sz);
+                    setPage(1);
+                  }}
+                  itemLabel="شرکت‌کننده"
+                />
               </div>
             )}
           </div>
@@ -1058,7 +1168,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
       )}
 
       {/* SUBTAB 2: CONDITIONAL BULK SMS / BELL / PUSH */}
-      {subTab === 'bulk' && (
+      {subTab === 'bulk' && canManageNotif && (
         <form onSubmit={handleBulkSend} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 space-y-5">
             {/* Condition Builder Card */}
@@ -1326,7 +1436,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
       )}
 
       {/* SUBTAB 3: AUTOMATIC CONDITIONAL PROJECT RULES */}
-      {subTab === 'rules' && (
+      {subTab === 'rules' && canManageNotif && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1469,169 +1579,241 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
               </div>
 
               <div className="overflow-y-auto p-6 space-y-5">
-                {/* Submitted Answers */}
+                {/* All Form Fields (Complete view including unfilled fields) */}
                 <div className="space-y-2.5">
-                  <h4 className="text-xs font-extrabold text-slate-700">اطلاعات ثبت‌شده در فرم:</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {(detailSub.data || []).map((item: SubmittedCustomFieldValue, idx: number) => {
-                      const files = item.type === 'file' ? getSubmittedFiles(item) : [];
-                      return (
-                        <div
-                          key={`${item.id}-${idx}`}
-                          className={`p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-1.5 ${
-                            item.type === 'file' || item.type === 'textarea' || item.type === 'entity_list'
-                              ? 'sm:col-span-2'
-                              : ''
-                          }`}
-                        >
-                          <span className="font-bold text-slate-500 block text-[11px]">
-                            {item.label}
-                          </span>
-                          {files.length > 0 ? (
-                            <div className="space-y-1.5">
-                              {files.map((f, fIdx) => (
-                                <div
-                                  key={`${f.fileUrl}-${fIdx}`}
-                                  className="flex items-center justify-between gap-2 bg-white border border-slate-200 px-2.5 py-1.5 rounded-lg"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <Paperclip className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                    <span className="font-bold text-slate-800 truncate">
-                                      {f.fileName || 'فایل پیوست'}
-                                    </span>
-                                    {f.fileSize ? (
-                                      <span className="text-[10px] text-slate-400 shrink-0">
-                                        ({formatBytesCompact(f.fileSize)})
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <a
-                                    href={f.fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0"
-                                  >
-                                    <ExternalLink className="w-3 h-3" />
-                                    <span>مشاهده</span>
-                                  </a>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="font-semibold text-slate-900 whitespace-pre-wrap block">
-                              {item.value || '—'}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-              {/* Status & Direct Notification Form */}
-              <form onSubmit={handleSaveDetail} className="space-y-4 pt-4 border-t border-slate-200">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت ثبت‌نام</label>
-                    <select
-                      value={editStatus}
-                      onChange={(e) => setEditStatus(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white outline-none"
-                    >
-                      {Object.entries(CUSTOM_FORM_STATUS_LABELS).map(([k, lbl]) => (
-                        <option key={k} value={k}>
-                          {lbl}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">یادداشت داخلی کارشناس</label>
-                    <input
-                      type="text"
-                      value={editNote}
-                      onChange={(e) => setEditNote(e.target.value)}
-                      placeholder="یادداشت مدیریتی (اختیاری)"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    پیام قابل نمایش برای شرکت‌کننده (در کارتابل / زنگوله / پوش)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={editExpertMsg}
-                    onChange={(e) => setEditExpertMsg(e.target.value)}
-                    placeholder="پیام یا راهنمایی برای شرکت‌کننده بنویسید..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-emerald-500"
+                  <h4 className="text-xs font-extrabold text-slate-700">تمامی فیلدها و مشخصات ثبت‌شده در فرم:</h4>
+                  <MergedFormFieldsView
+                    items={buildMergedFormFieldsForView(
+                      forms.find((f) => f.id === detailSub.formId)?.fields,
+                      detailSub.data
+                    )}
                   />
                 </div>
 
-                <div className="flex flex-wrap gap-3 text-xs">
-                  <label className={`inline-flex items-center gap-1.5 cursor-pointer ${!canBell ? 'opacity-40' : ''}`}>
-                    <input
-                      type="checkbox"
-                      disabled={!canBell}
-                      checked={detailSendInApp && canBell}
-                      onChange={(e) => setDetailSendInApp(e.target.checked)}
-                      className="rounded text-amber-600"
-                    />
-                    <span className="font-bold text-slate-700">ارسال به زنگوله کارتابل</span>
-                  </label>
-                  <label className={`inline-flex items-center gap-1.5 cursor-pointer ${!canSms ? 'opacity-40' : ''}`}>
-                    <input
-                      type="checkbox"
-                      disabled={!canSms}
-                      checked={detailSendSms && canSms}
-                      onChange={(e) => setDetailSendSms(e.target.checked)}
-                      className="rounded text-emerald-600"
-                    />
-                    <span className="font-bold text-slate-700">ارسال پیامک (از متن‌های مجاز)</span>
-                  </label>
-                  <label className={`inline-flex items-center gap-1.5 cursor-pointer ${!canPush ? 'opacity-40' : ''}`}>
-                    <input
-                      type="checkbox"
-                      disabled={!canPush}
-                      checked={detailSendPush && canPush}
-                      onChange={(e) => setDetailSendPush(e.target.checked)}
-                      className="rounded text-indigo-600"
-                    />
-                    <span className="font-bold text-slate-700">ارسال پوش نوتیفیکیشن</span>
-                  </label>
-                </div>
+              {/* Status & Direct Notification Form */}
+              {(canDecide || canEditInspection || canEditProposedBudget || canNotifyAny) ? (
+                <form onSubmit={handleSaveDetail} className="space-y-4 pt-4 border-t border-slate-200">
+                  {(canDecide || canEditInspection || canEditProposedBudget) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {canDecide && (
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت ثبت‌نام</label>
+                          <select
+                            value={editStatus}
+                            onChange={(e) => setEditStatus(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white outline-none"
+                          >
+                            {Object.entries(CUSTOM_FORM_STATUS_LABELS).map(([k, lbl]) => (
+                              <option key={k} value={k}>
+                                {lbl}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      {canEditInspection && (
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت بازرسی میدانی</label>
+                          <select
+                            value={editInspectionStatus}
+                            onChange={(e) => setEditInspectionStatus(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                          >
+                            {resolveInspectionDropdownOptions(
+                              forms.find((f) => f.id === detailSub.formId)?.inspectionOptions,
+                              editInspectionStatus
+                            ).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      {canEditProposedBudget && (
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">بودجه پیشنهادی (تومان)</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={editProposedBudget}
+                            onChange={(e) => setEditProposedBudget(e.target.value)}
+                            placeholder="مثلاً 5000000 (اختیاری)"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                          />
+                          {(() => {
+                            const n = Number(
+                              toEnglishDigits(editProposedBudget).replace(/,/g, '').trim()
+                            );
+                            if (
+                              editProposedBudget.trim() !== '' &&
+                              !isNaN(n) &&
+                              isFinite(n) &&
+                              n >= 0
+                            ) {
+                              return (
+                                <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                  معادل: {numberToPersianWords(Math.round(n))}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                      )}
+                      {canDecide && (
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">یادداشت داخلی کارشناس</label>
+                          <input
+                            type="text"
+                            value={editNote}
+                            onChange={(e) => setEditNote(e.target.value)}
+                            placeholder="یادداشت مدیریتی (اختیاری)"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                {detailSendSms && canSms && (
-                  <div>
-                    <label className="block text-xs font-bold text-emerald-800 mb-1">
-                      انتخاب قالب پیامک از پیش تعریف‌شده
-                    </label>
-                    <select
-                      value={detailSmsTemplateId}
-                      onChange={(e) =>
-                        setDetailSmsTemplateId(e.target.value ? Number(e.target.value) : '')
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/50 text-xs font-semibold outline-none"
+                  {(canNotifyAny || canDecide) && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          پیام قابل نمایش برای شرکت‌کننده (در کارتابل / زنگوله / پوش)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={editExpertMsg}
+                          onChange={(e) => setEditExpertMsg(e.target.value)}
+                          placeholder="پیام یا راهنمایی برای شرکت‌کننده بنویسید..."
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-3 text-xs">
+                        <label className={`inline-flex items-center gap-1.5 cursor-pointer ${!canBell ? 'opacity-40' : ''}`}>
+                          <input
+                            type="checkbox"
+                            disabled={!canBell}
+                            checked={detailSendInApp && canBell}
+                            onChange={(e) => setDetailSendInApp(e.target.checked)}
+                            className="rounded text-amber-600"
+                          />
+                          <span className="font-bold text-slate-700">ارسال به زنگوله کارتابل</span>
+                        </label>
+                        <label className={`inline-flex items-center gap-1.5 cursor-pointer ${!canSms ? 'opacity-40' : ''}`}>
+                          <input
+                            type="checkbox"
+                            disabled={!canSms}
+                            checked={detailSendSms && canSms}
+                            onChange={(e) => setDetailSendSms(e.target.checked)}
+                            className="rounded text-emerald-600"
+                          />
+                          <span className="font-bold text-slate-700">ارسال پیامک (از متن‌های مجاز)</span>
+                        </label>
+                        <label className={`inline-flex items-center gap-1.5 cursor-pointer ${!canPush ? 'opacity-40' : ''}`}>
+                          <input
+                            type="checkbox"
+                            disabled={!canPush}
+                            checked={detailSendPush && canPush}
+                            onChange={(e) => setDetailSendPush(e.target.checked)}
+                            className="rounded text-indigo-600"
+                          />
+                          <span className="font-bold text-slate-700">ارسال پوش نوتیفیکیشن</span>
+                        </label>
+                      </div>
+
+                      {detailSendSms && canSms && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-800 mb-1">
+                            انتخاب قالب پیامک از پیش تعریف‌شده
+                          </label>
+                          <select
+                            value={detailSmsTemplateId}
+                            onChange={(e) =>
+                              setDetailSmsTemplateId(e.target.value ? Number(e.target.value) : '')
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/50 text-xs font-semibold outline-none"
+                          >
+                            <option value="">-- انتخاب قالب مجاز --</option>
+                            {activeSmsTemplates.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {detailFeedback && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                      {detailFeedback}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap justify-end gap-2 pt-2">
+                    {(() => {
+                      const matchedForm = forms.find((f) => f.id === detailSub.formId);
+                      const pCfg = parseFormPrintConfig(
+                        matchedForm?.printConfig,
+                        matchedForm?.title
+                          ? `حواله رسمی و برگ مشخصات ${matchedForm.title}`
+                          : `حواله رسمی و برگ مشخصات ${currentProgram.title}`
+                      );
+                      if (!pCfg.enabled) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setPrintingDetail(true)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4 text-amber-800" />
+                          <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                        </button>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => setDetailSub(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
                     >
-                      <option value="">-- انتخاب قالب مجاز --</option>
-                      {activeSmsTemplates.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.title}
-                        </option>
-                      ))}
-                    </select>
+                      بستن
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={detailSaving}
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{detailSaving ? 'در حال ذخیره...' : 'ذخیره تغییرات و ارسال'}</span>
+                    </button>
                   </div>
-                )}
-
-                {detailFeedback && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
-                    {detailFeedback}
-                  </div>
-                )}
-
-                <div className="flex justify-end gap-2 pt-2">
+                </form>
+              ) : (
+                <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-200">
+                  {(() => {
+                    const matchedForm = forms.find((f) => f.id === detailSub.formId);
+                    const pCfg = parseFormPrintConfig(
+                      matchedForm?.printConfig,
+                      matchedForm?.title
+                        ? `حواله رسمی و برگ مشخصات ${matchedForm.title}`
+                        : `حواله رسمی و برگ مشخصات ${currentProgram.title}`
+                    );
+                    if (!pCfg.enabled) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setPrintingDetail(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4 text-amber-300" />
+                        <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() => setDetailSub(null)}
@@ -1639,16 +1821,8 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                   >
                     بستن
                   </button>
-                  <button
-                    type="submit"
-                    disabled={detailSaving}
-                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                  >
-                    <Save className="w-4 h-4" />
-                    <span>{detailSaving ? 'در حال ذخیره...' : 'ذخیره وضعیت و ارسال'}</span>
-                  </button>
                 </div>
-              </form>
+              )}
             </div>
           </div>
         </div>,
@@ -1838,6 +2012,34 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
         </div>,
         document.body
       )}
+
+      {/* Isolated A4 Official Voucher Print for Participant */}
+      {detailSub &&
+        (() => {
+          const matchedForm = forms.find((f) => f.id === detailSub.formId);
+          return (
+            <PrintVoucherSheet
+              active={printingDetail}
+              onAfterPrint={() => setPrintingDetail(false)}
+              config={config}
+              printConfig={parseFormPrintConfig(
+                matchedForm?.printConfig,
+                matchedForm?.title
+                  ? `حواله رسمی و برگ مشخصات ${matchedForm.title}`
+                  : `حواله رسمی و برگ مشخصات ${currentProgram.title}`
+              )}
+              formTitle={matchedForm?.title || currentProgram.title}
+              trackingCode={detailSub.trackingCode}
+              createdAtLabel={new Date(detailSub.createdAt).toLocaleDateString('fa-IR')}
+              statusLabel={CUSTOM_FORM_STATUS_LABELS[detailSub.status] || detailSub.status}
+              inspectionStatus={detailSub.inspectionStatus}
+              proposedBudget={detailSub.proposedBudget}
+              note={detailSub.note}
+              beneficiaryInfo={detailSub.beneficiary}
+              rows={buildCustomSubmissionPrintableRows(matchedForm?.fields, detailSub.data)}
+            />
+          );
+        })()}
     </div>
   );
 };

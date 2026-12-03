@@ -1,6 +1,6 @@
 import { StaffUser, UserPermissions } from '../types';
 
-export type PermissionKey = keyof UserPermissions;
+export type PermissionKey = Exclude<keyof UserPermissions, 'formAccessScope' | 'allowedFormIds'>;
 
 export interface PermissionItemDef {
   key: PermissionKey;
@@ -13,31 +13,41 @@ export interface PermissionGroupDef {
   id: string;
   title: string;
   subtitle: string;
-  color: 'emerald' | 'teal' | 'indigo' | 'blue' | 'amber' | 'rose' | 'slate';
+  color: 'emerald' | 'teal' | 'indigo' | 'blue' | 'amber' | 'rose' | 'slate' | 'cyan';
   items: PermissionItemDef[];
 }
 
 export const PERMISSION_GROUPS: PermissionGroupDef[] = [
   {
     id: 'inbox',
-    title: 'متقاضیان و پرونده‌ها',
+    title: 'متقاضیان و کارتابل پرونده‌ها',
     subtitle: 'مدیریت فهرست درخواست‌های عمومی و فرم‌های ساخته‌شده',
     color: 'emerald',
     items: [
       {
         key: 'viewInbox',
-        label: 'مشاهده فهرست متقاضیان و فرم‌ها',
-        description: 'دسترسی به تب متقاضیان، مشاهده جزئیات پرونده‌ها و فهرست هر فرم',
+        label: 'مشاهده فهرست متقاضیان و پرونده‌ها',
+        description: 'دسترسی به تب متقاضیان، مشاهده فرم‌های مجاز و جزئیات کامل هر پرونده',
       },
       {
         key: 'createRequest',
-        label: 'ثبت دستی پرونده متقاضی',
+        label: 'ثبت دستی پرونده متقاضی (فرم عمومی)',
         description: 'امکان ثبت درخواست جدید برای مددجو از داخل پنل مدیریت',
       },
       {
+        key: 'editInspectionStatus',
+        label: 'ثبت و تغییر وضعیت بازرسی میدانی',
+        description: 'به‌روزرسانی وضعیت بازرسی میدانی (تأیید شده / در حال بررسی / انجام نشده) بدون مجوز تصویب مالی',
+      },
+      {
+        key: 'editProposedBudget',
+        label: 'ثبت و ویرایش بودجه پیشنهادی',
+        description: 'تعیین مبلغ بودجه پیشنهادی برای هر پرونده صرفاً از داخل پنجره جزئیات (دکمه چشم)',
+      },
+      {
         key: 'decideInbox',
-        label: 'بررسی، تغییر وضعیت و تصویب پرونده',
-        description: 'تأیید، رد، ثبت نقص مدارک و تعیین مبلغ مصوب برای متقاضیان',
+        label: 'تغییر وضعیت، رد و تصویب نهایی پرونده',
+        description: 'تأیید نهایی، رد، ثبت نقص مدارک و تعیین مبلغ مصوب برای متقاضیان',
       },
       {
         key: 'deleteInbox',
@@ -46,7 +56,7 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
       },
       {
         key: 'exportInbox',
-        label: 'خروجی اکسل / CSV',
+        label: 'خروجی اکسل / CSV از فهرست‌ها',
         description: 'دریافت فایل خروجی از لیست متقاضیان و پاسخ‌های هر فرم',
       },
     ],
@@ -76,42 +86,80 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
   },
   {
     id: 'forms',
-    title: 'فرم‌ساز و موجودیت‌ها',
-    subtitle: 'ساخت فرم‌های اختصاصی و تنظیم نمایش در پروفایل مددجو',
+    title: 'فرم‌ساز، فیلدها و موجودیت‌ها',
+    subtitle: 'طراحی فرم‌های اختصاصی، فیلدهای فرم عمومی و موجودیت‌ها',
     color: 'indigo',
     items: [
       {
         key: 'viewForms',
-        label: 'مشاهده فهرست فرم‌ساز',
-        description: 'دسترسی به تب فرم‌ساز و مشاهده فرم‌ها و پاسخ‌ها',
+        label: 'مشاهده فرم‌ساز و پاسخ‌های فرم‌ها',
+        description: 'دسترسی به تب فرم‌ساز و مشاهده ساختار و پاسخ‌های فرم‌های مجاز',
       },
       {
         key: 'manageForms',
         label: 'ایجاد، ویرایش، حذف و فعال‌سازی فرم‌ها',
-        description: 'طراحی فرم جدید، ویرایش فرم عمومی، تغییر نمایش در پروفایل مددجو و مدیریت موجودیت‌ها',
+        description: 'طراحی فرم جدید، ویرایش فرم عمومی، تغییر نمایش در پروفایل مددجو و تنظیم وضعیت بازرسی هر فرم',
+      },
+      {
+        key: 'manageEntities',
+        label: 'مدیریت موجودیت‌ها و دسته‌بندی نیازها',
+        description: 'تعریف بانک موجودیت‌های تکرارشونده (فرزندان/دارایی‌ها) و دسته‌بندی‌های موضوع نیاز',
+      },
+    ],
+  },
+  {
+    id: 'portals',
+    title: 'صفحات ورود اختصاصی',
+    subtitle: 'مدیریت لینک‌های ورود اختصاصی برای پویش‌ها و دوره‌ها',
+    color: 'cyan',
+    items: [
+      {
+        key: 'viewPortals',
+        label: 'مشاهده فهرست صفحات ورود اختصاصی',
+        description: 'دسترسی به تب صفحات ورود اختصاصی و کپی لینک صفحات ساخته‌شده',
+      },
+      {
+        key: 'managePortals',
+        label: 'ایجاد، ویرایش و حذف صفحات ورود اختصاصی',
+        description: 'ساخت صفحه ورود اختصاصی جدید، تغییر ظاهر و اتصال به پروژه‌ها',
       },
     ],
   },
   {
     id: 'programs',
-    title: 'طرح‌ها و برنامه‌ها',
-    subtitle: 'مدیریت طرح‌های حمایتی، پویش‌ها و گزارش پیشرفت',
+    title: 'طرح‌ها، پروژه‌ها و شرکت‌کنندگان',
+    subtitle: 'مدیریت طرح‌های حمایتی، شرکت‌کنندگان و ارسال شرطی',
     color: 'blue',
     items: [
       {
         key: 'viewProg',
-        label: 'مشاهده طرح‌ها و برنامه‌ها',
-        description: 'مشاهده فهرست و پیشرفت طرح‌های خیریه',
+        label: 'مشاهده طرح‌ها و ثبت گزارش پیشرفت',
+        description: 'مشاهده فهرست، پایپ‌لاین و ثبت گزارش پیشرفت مراحل طرح‌های خیریه',
       },
       {
         key: 'createProg',
-        label: 'ثبت و ویرایش طرح جدید',
-        description: 'پیشنهاد طرح جدید و ثبت گزارش پیشرفت مراحل',
+        label: 'ایجاد و ویرایش طرح یا پروژه',
+        description: 'تعریف طرح/پروژه جدید و ویرایش مشخصات و اتصال صفحه ورود و فرم ثبت‌نام',
       },
       {
         key: 'decideProg',
         label: 'تصویب، رد و حذف طرح‌ها',
-        description: 'تعیین بودجه مصوب و تغییر وضعیت نهایی طرح‌ها',
+        description: 'تعیین بودجه مصوب، تغییر وضعیت نهایی و حذف طرح‌ها',
+      },
+      {
+        key: 'viewProjectParticipants',
+        label: 'مشاهده فهرست شرکت‌کنندگان پروژه‌ها',
+        description: 'دسترسی به بخش شرکت‌کنندگان هر پروژه و مشاهده اطلاعات ثبت‌نام‌کنندگان',
+      },
+      {
+        key: 'manageProjectNotifications',
+        label: 'ارسال شرطی و قوانین خودکار شرکت‌کنندگان',
+        description: 'ارسال گروهی/شرطی پیامک و اعلان و تعریف قوانین خودکار برای شرکت‌کنندگان پروژه',
+      },
+      {
+        key: 'manageProgramBuilder',
+        label: 'طراحی فیلدها و دسته‌بندی پروژه‌ها',
+        description: 'سفارشی‌سازی فیلدها و دسته‌بندی‌های فرم ثبت طرح و پروژه',
       },
     ],
   },
@@ -176,10 +224,13 @@ export const ALL_PERMISSION_KEYS: PermissionKey[] = PERMISSION_GROUPS.flatMap((g
   g.items.map((i) => i.key)
 );
 
-export const EMPTY_PERMISSIONS: UserPermissions = ALL_PERMISSION_KEYS.reduce((acc, key) => {
-  acc[key] = false;
-  return acc;
-}, {} as UserPermissions);
+export const EMPTY_PERMISSIONS: UserPermissions = ALL_PERMISSION_KEYS.reduce(
+  (acc, key) => {
+    acc[key] = false;
+    return acc;
+  },
+  { formAccessScope: 'ALL', allowedFormIds: [] } as UserPermissions
+);
 
 export interface RolePreset {
   id: string;
@@ -197,6 +248,8 @@ export const ROLE_PRESETS: RolePreset[] = [
       ...EMPTY_PERMISSIONS,
       viewInbox: true,
       createRequest: true,
+      editInspectionStatus: true,
+      editProposedBudget: true,
       decideInbox: true,
       exportInbox: true,
       sendBeneficiaryBell: true,
@@ -206,15 +259,28 @@ export const ROLE_PRESETS: RolePreset[] = [
     },
   },
   {
-    id: 'reviewer_readonly',
-    label: 'بازرس / مشاهده‌گر پرونده',
-    roleTitle: 'بازرس پرونده‌ها',
+    id: 'field_inspector',
+    label: 'بازرس میدانی (بدون تصویب مالی)',
+    roleTitle: 'بازرس میدانی',
     perms: {
       ...EMPTY_PERMISSIONS,
       viewInbox: true,
+      editInspectionStatus: true,
+      editProposedBudget: true,
       sendBeneficiaryBell: true,
+      viewCalendar: true,
+    },
+  },
+  {
+    id: 'reviewer_readonly',
+    label: 'مشاهده‌گر پرونده (فقط خواندنی)',
+    roleTitle: 'مشاهده‌گر پرونده‌ها',
+    perms: {
+      ...EMPTY_PERMISSIONS,
+      viewInbox: true,
       viewForms: true,
       viewProg: true,
+      viewProjectParticipants: true,
       viewCalendar: true,
     },
   },
@@ -225,6 +291,8 @@ export const ROLE_PRESETS: RolePreset[] = [
     perms: {
       ...EMPTY_PERMISSIONS,
       viewInbox: true,
+      editInspectionStatus: true,
+      editProposedBudget: true,
       decideInbox: true,
       exportInbox: true,
       sendBeneficiaryBell: true,
@@ -232,6 +300,9 @@ export const ROLE_PRESETS: RolePreset[] = [
       sendBeneficiaryPush: true,
       viewForms: true,
       manageForms: true,
+      manageEntities: true,
+      viewPortals: true,
+      managePortals: true,
       viewCalendar: true,
     },
   },
@@ -242,10 +313,12 @@ export const ROLE_PRESETS: RolePreset[] = [
     perms: {
       ...EMPTY_PERMISSIONS,
       viewInbox: true,
+      editProposedBudget: true,
       exportInbox: true,
       viewProg: true,
       createProg: true,
       decideProg: true,
+      viewProjectParticipants: true,
       viewFin: true,
       viewCalendar: true,
     },
@@ -258,6 +331,8 @@ export const ROLE_PRESETS: RolePreset[] = [
       ...EMPTY_PERMISSIONS,
       viewInbox: true,
       createRequest: true,
+      editInspectionStatus: true,
+      editProposedBudget: true,
       decideInbox: true,
       deleteInbox: true,
       exportInbox: true,
@@ -266,9 +341,15 @@ export const ROLE_PRESETS: RolePreset[] = [
       sendBeneficiaryPush: true,
       viewForms: true,
       manageForms: true,
+      manageEntities: true,
+      viewPortals: true,
+      managePortals: true,
       viewProg: true,
       createProg: true,
       decideProg: true,
+      viewProjectParticipants: true,
+      manageProjectNotifications: true,
+      manageProgramBuilder: true,
       viewFin: true,
       viewCalendar: true,
       manageSms: true,
@@ -308,6 +389,8 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
     case 'createRequest':
     case 'exportInbox':
       return Boolean(p.viewInbox || p.decideInbox);
+    case 'editInspectionStatus':
+    case 'editProposedBudget':
     case 'deleteInbox':
       return Boolean(p.decideInbox);
     case 'sendBeneficiaryBell':
@@ -319,6 +402,20 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
     case 'manageUsers':
     case 'manageSms':
       return Boolean(p.manageSettings);
+    case 'manageEntities':
+      return Boolean(p.manageForms || p.manageSettings);
+    case 'viewPortals':
+      return Boolean(
+        p.viewForms || p.manageForms || p.viewProg || p.createProg || p.decideProg || p.manageSettings
+      );
+    case 'managePortals':
+      return Boolean(p.manageForms || p.manageSettings || p.createProg || p.decideProg);
+    case 'viewProjectParticipants':
+      return Boolean(p.viewProg || p.createProg || p.decideProg);
+    case 'manageProjectNotifications':
+      return Boolean(p.createProg || p.decideProg);
+    case 'manageProgramBuilder':
+      return Boolean(p.manageSettings || p.createProg || p.decideProg);
     case 'viewCalendar':
       return true;
     default:
@@ -326,12 +423,42 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
   }
 }
 
-export function normalizePermissionsForEdit(perms?: UserPermissions | null, isAdminUser = false): UserPermissions {
+export function getFormAccessScope(user: StaffUser | null | undefined): 'ALL' | 'SELECTED' {
+  if (!user || user.username === 'admin') return 'ALL';
+  return user.perms?.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+}
+
+export function getAllowedFormIds(user: StaffUser | null | undefined): string[] {
+  const raw = user?.perms?.allowedFormIds;
+  if (!Array.isArray(raw)) return [];
+  return Array.from(new Set(raw.map((id) => String(id || '').trim()).filter(Boolean)));
+}
+
+/**
+ * Checks whether a staff user is permitted to view/access a specific form list
+ * ('PUBLIC' for main public request form, or customForm.id for a custom form).
+ */
+export function canAccessForm(user: StaffUser | null | undefined, formId: string): boolean {
+  if (!user) return false;
+  if (user.username === 'admin') return true;
+  if (getFormAccessScope(user) !== 'SELECTED') return true;
+  const normalizedTarget = formId === 'PUBLIC_REQUEST' ? 'PUBLIC' : String(formId || '').trim();
+  if (!normalizedTarget) return false;
+  return getAllowedFormIds(user).includes(normalizedTarget);
+}
+
+export function normalizePermissionsForEdit(
+  perms?: UserPermissions | null,
+  isAdminUser = false
+): UserPermissions {
   if (isAdminUser) {
-    return ALL_PERMISSION_KEYS.reduce((acc, k) => {
-      acc[k] = true;
-      return acc;
-    }, {} as UserPermissions);
+    return ALL_PERMISSION_KEYS.reduce(
+      (acc, k) => {
+        acc[k] = true;
+        return acc;
+      },
+      { formAccessScope: 'ALL', allowedFormIds: [] } as UserPermissions
+    );
   }
   const fakeUser: StaffUser = {
     id: 'tmp',
@@ -340,10 +467,39 @@ export function normalizePermissionsForEdit(perms?: UserPermissions | null, isAd
     role: 'tmp',
     perms: perms || {},
   };
-  return ALL_PERMISSION_KEYS.reduce((acc, k) => {
+  const result = ALL_PERMISSION_KEYS.reduce((acc, k) => {
     acc[k] = hasPermission(fakeUser, k);
     return acc;
   }, {} as UserPermissions);
+  result.formAccessScope = perms?.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+  result.allowedFormIds = Array.isArray(perms?.allowedFormIds)
+    ? Array.from(new Set(perms.allowedFormIds.map((x) => String(x || '').trim()).filter(Boolean)))
+    : [];
+  return result;
+}
+
+export function sanitizePermissionsPayload(
+  perms: UserPermissions | null | undefined,
+  canGrantSmsTemplates: boolean,
+  existingSmsTemplatePerm = false
+): UserPermissions {
+  const src = perms || {};
+  const out: UserPermissions = { ...EMPTY_PERMISSIONS };
+  for (const key of ALL_PERMISSION_KEYS) {
+    if (key === 'manageSmsTemplates') {
+      out.manageSmsTemplates = canGrantSmsTemplates
+        ? Boolean(src.manageSmsTemplates)
+        : Boolean(existingSmsTemplatePerm);
+    } else {
+      out[key] = Boolean(src[key]);
+    }
+  }
+  out.formAccessScope = src.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+  out.allowedFormIds =
+    out.formAccessScope === 'SELECTED' && Array.isArray(src.allowedFormIds)
+      ? Array.from(new Set(src.allowedFormIds.map((x) => String(x || '').trim()).filter(Boolean)))
+      : [];
+  return out;
 }
 
 export function getPermissionLabel(key: PermissionKey): string {

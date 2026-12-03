@@ -51,6 +51,7 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { hasPermission } from '../../utils/permissions';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
 import {
   DynamicFieldRenderer,
@@ -105,13 +106,10 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   onOpenFormBuilder,
   onOpenPortalsTab,
 }) => {
-  const canCreate = currentUser.username === 'admin' || Boolean(currentUser.perms?.createProg);
-  const canDecide = currentUser.username === 'admin' || Boolean(currentUser.perms?.decideProg);
-  const canManageBuilder =
-    currentUser.username === 'admin' ||
-    Boolean(currentUser.perms?.manageSettings) ||
-    canCreate ||
-    canDecide;
+  const canCreate = hasPermission(currentUser, 'createProg');
+  const canDecide = hasPermission(currentUser, 'decideProg');
+  const canViewParticipants = hasPermission(currentUser, 'viewProjectParticipants');
+  const canManageBuilder = hasPermission(currentUser, 'manageProgramBuilder');
 
   const programSchema = useMemo(
     () => parseProgramFormSchema(config?.programFormConfig),
@@ -430,11 +428,12 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     ? programs.find((p) => p.id === effectiveParticipantsId) || null
     : null;
 
-  if (activeParticipantsProgram) {
+  if (activeParticipantsProgram && canViewParticipants) {
     return (
       <ProjectParticipantsPanel
         program={activeParticipantsProgram}
         currentUser={currentUser}
+        config={config}
         smsTemplates={smsTemplates}
         onBack={() => openParticipantsFor(null)}
         onProgramUpdated={() => onRefresh()}
@@ -802,21 +801,23 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     {/* Bottom Actions */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openParticipantsFor(p.id)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-xs rounded-xl border border-indigo-200 transition cursor-pointer"
-                          title={
-                            regFormIds.length > 0
-                              ? `${regFormIds.length} فرم ثبت‌نام متصل است`
-                              : 'مدیریت شرکت‌کنندگان، پیامک شرطی و اعلانات پروژه'
-                          }
-                        >
-                          <Users className="w-3.5 h-3.5" />
-                          <span>
-                            شرکت‌کنندگان ({toPersianDigits(p.participantsCount || 0)})
-                          </span>
-                        </button>
+                        {canViewParticipants && (
+                          <button
+                            type="button"
+                            onClick={() => openParticipantsFor(p.id)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-xs rounded-xl border border-indigo-200 transition cursor-pointer"
+                            title={
+                              regFormIds.length > 0
+                                ? `${regFormIds.length} فرم ثبت‌نام متصل است`
+                                : 'مدیریت شرکت‌کنندگان، پیامک شرطی و اعلانات پروژه'
+                            }
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            <span>
+                              شرکت‌کنندگان ({toPersianDigits(p.participantsCount || 0)})
+                            </span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
