@@ -15,12 +15,14 @@ import {
   Info,
   UserCheck,
   Sparkles,
+  LayoutTemplate,
 } from 'lucide-react';
 import { LoginPortal, StaffUser } from '../../types';
 import { api } from '../../services/api';
 import { hasPermission } from '../../utils/permissions';
 import { LOGIN_THEMES, LoginThemeConfig, getLoginTheme } from '../../utils/loginThemes';
 import { toPersianDigits } from '../../utils/persian';
+import { PORTAL_ICON_OPTIONS, PortalIcon } from '../PortalIcon';
 
 interface PortalsTabProps {
   portals: LoginPortal[];
@@ -45,6 +47,12 @@ interface PortalDraft {
   showLogo: boolean;
   showSupportPhone: boolean;
   isActive: boolean;
+  headerBrandTitle: string;
+  headerBrandSubtitle: string;
+  headerLeftBadgeText: string;
+  headerIconType: 'default' | 'icon' | 'image';
+  headerIconName: string;
+  headerIconDataUrl: string | null;
 }
 
 const EMPTY_DRAFT: PortalDraft = {
@@ -62,6 +70,12 @@ const EMPTY_DRAFT: PortalDraft = {
   showLogo: true,
   showSupportPhone: true,
   isActive: true,
+  headerBrandTitle: '',
+  headerBrandSubtitle: '',
+  headerLeftBadgeText: '',
+  headerIconType: 'default',
+  headerIconName: 'HeartHandshake',
+  headerIconDataUrl: null,
 };
 
 function slugifyInput(raw: string): string {
@@ -85,6 +99,7 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const headerIconInputRef = useRef<HTMLInputElement | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -113,6 +128,15 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
       showLogo: portal.showLogo !== false,
       showSupportPhone: portal.showSupportPhone !== false,
       isActive: portal.isActive !== false,
+      headerBrandTitle: portal.headerBrandTitle || '',
+      headerBrandSubtitle: portal.headerBrandSubtitle || '',
+      headerLeftBadgeText: portal.headerLeftBadgeText || '',
+      headerIconType:
+        portal.headerIconType === 'icon' || portal.headerIconType === 'image'
+          ? portal.headerIconType
+          : 'default',
+      headerIconName: portal.headerIconName || 'HeartHandshake',
+      headerIconDataUrl: portal.headerIconDataUrl || null,
     });
     setError('');
     setModalOpen(true);
@@ -128,6 +152,24 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       setDraft((prev) => ({ ...prev, bgDataUrl: String(reader.result || '') }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleHeaderIconUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('حجم تصویر آیکون نوار بالا نباید بیشتر از ۲ مگابایت باشد.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setDraft((prev) => ({
+        ...prev,
+        headerIconType: 'image',
+        headerIconDataUrl: String(reader.result || ''),
+      }));
     };
     reader.readAsDataURL(file);
   };
@@ -282,11 +324,23 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                   <div className="p-5 space-y-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className={`w-10 h-10 rounded-xl bg-gradient-to-tr ${theme.iconBox} text-white flex items-center justify-center shrink-0 shadow-sm`}
-                        >
-                          <UserCheck className="w-5 h-5" />
-                        </div>
+                        {portal.headerIconType === 'image' && portal.headerIconDataUrl ? (
+                          <img
+                            src={portal.headerIconDataUrl}
+                            alt={portal.title}
+                            className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0 shadow-sm bg-white"
+                          />
+                        ) : (
+                          <div
+                            className={`w-10 h-10 rounded-xl bg-gradient-to-tr ${theme.iconBox} text-white flex items-center justify-center shrink-0 shadow-sm`}
+                          >
+                            {portal.headerIconType === 'icon' ? (
+                              <PortalIcon name={portal.headerIconName} className="w-5 h-5" />
+                            ) : (
+                              <UserCheck className="w-5 h-5" />
+                            )}
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <h3 className="font-extrabold text-sm text-slate-900 truncate">
                             {portal.title}
@@ -564,6 +618,195 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                     />
                   </div>
 
+                  {/* Dedicated Per-Portal Header Branding & Icon (Top Bar) */}
+                  <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4 space-y-3.5">
+                    <div className="flex items-center gap-2 border-b border-teal-200/70 pb-2">
+                      <LayoutTemplate className="w-4 h-4 text-teal-700 shrink-0" />
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-900">
+                          تنظیمات نوار بالا (هدر اختصاصی همین صفحه ورود)
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          این تنظیمات فقط روی همین لینک اختصاصی اعمال می‌شود و با صفحه ورود عمومی مددجویان تداخل ندارد.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          عنوان بالا سمت راست (جایگزین نام مؤسسه)
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.headerBrandTitle}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, headerBrandTitle: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: مؤسسه خیریه حضرت ام‌البنین (س)"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-teal-500 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          متن نشان گوشه بالا سمت چپ
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.headerLeftBadgeText}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, headerLeftBadgeText: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: پورتال اختصاصی مددجویان"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-teal-500 outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          زیرعنوان کوچک زیر عنوان بالا سمت راست (اختیاری)
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.headerBrandSubtitle}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, headerBrandSubtitle: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: سامانه خدمات و نیازسنجی مردمی"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-teal-500 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Icon / Logo selector for top-right */}
+                    <div className="space-y-2.5 pt-1">
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        آیکون یا لوگوی کنار عنوان بالا سمت راست:
+                      </label>
+                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, headerIconType: 'default' }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl border font-bold transition cursor-pointer ${
+                            draft.headerIconType === 'default'
+                              ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          لوگوی پیش‌فرض سامانه
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, headerIconType: 'icon' }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl border font-bold transition cursor-pointer ${
+                            draft.headerIconType === 'icon'
+                              ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          انتخاب آیکون دلخواه
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, headerIconType: 'image' }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl border font-bold transition cursor-pointer ${
+                            draft.headerIconType === 'image'
+                              ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          آپلود تصویر اختصاصی
+                        </button>
+                      </div>
+
+                      {draft.headerIconType === 'icon' && (
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 pt-1">
+                          {PORTAL_ICON_OPTIONS.map(({ id, label, Icon }) => {
+                            const selected = draft.headerIconName === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() =>
+                                  setDraft((p) => ({
+                                    ...p,
+                                    headerIconType: 'icon',
+                                    headerIconName: id,
+                                  }))
+                                }
+                                className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition cursor-pointer ${
+                                  selected
+                                    ? 'bg-emerald-50 border-emerald-500 text-emerald-950 ring-1 ring-emerald-500'
+                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Icon
+                                  className={`w-4 h-4 shrink-0 ${
+                                    selected ? 'text-emerald-700' : 'text-slate-500'
+                                  }`}
+                                />
+                                <span className="truncate">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {draft.headerIconType === 'image' && (
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <input
+                            ref={headerIconInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleHeaderIconUpload}
+                            className="hidden"
+                          />
+                          {draft.headerIconDataUrl && (
+                            <img
+                              src={draft.headerIconDataUrl}
+                              alt="آیکون اختصاصی"
+                              className="w-11 h-11 rounded-xl object-cover border border-slate-300 bg-white shadow-xs"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => headerIconInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                          >
+                            <ImageIcon className="w-4 h-4 text-teal-700" />
+                            <span>
+                              {draft.headerIconDataUrl
+                                ? 'تغییر تصویر آیکون'
+                                : 'انتخاب فایل آیکون / لوگو'}
+                            </span>
+                          </button>
+                          {draft.headerIconDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((p) => ({
+                                  ...p,
+                                  headerIconDataUrl: null,
+                                  headerIconType: 'default',
+                                }))
+                              }
+                              className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              حذف تصویر
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Theme & Background */}
                   <div className="space-y-2.5 pt-2 border-t border-slate-100">
                     <label className="block text-xs font-bold text-slate-700">تم رنگی صفحه</label>
@@ -651,62 +894,117 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                   <div className="sticky top-0 space-y-2">
                     <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                      پیش‌نمایش زنده کارت ورود
+                      پیش‌نمایش زنده نوار بالا و کارت ورود
                     </span>
-                    <div
-                      className={`relative rounded-2xl border border-slate-200 p-5 overflow-hidden min-h-[340px] flex items-center justify-center ${
-                        draft.bgDataUrl ? 'bg-slate-900' : 'bg-gradient-to-b from-slate-100 to-slate-50'
-                      }`}
-                    >
-                      {draft.bgDataUrl && (
-                        <>
-                          <img
-                            src={draft.bgDataUrl}
-                            alt="پس‌زمینه"
-                            className="absolute inset-0 w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 bg-slate-950/55" />
-                        </>
-                      )}
-                      <div className="relative z-10 w-full bg-white/95 rounded-2xl shadow-xl p-5 space-y-3.5 text-center border border-slate-200/80">
-                        <div
-                          className={`w-12 h-12 rounded-xl bg-gradient-to-tr ${previewTheme.iconBox} text-white mx-auto flex items-center justify-center shadow-md`}
-                        >
-                          <UserCheck className="w-6 h-6" />
+                    <div className="rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                      {/* Mini Top Header Bar Preview */}
+                      <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white px-3 py-2.5 flex items-center justify-between gap-2 border-b border-emerald-700/40">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400 via-amber-500 to-amber-600 p-0.5 shrink-0 flex items-center justify-center">
+                            {draft.headerIconType === 'image' && draft.headerIconDataUrl ? (
+                              <img
+                                src={draft.headerIconDataUrl}
+                                alt="آیکون"
+                                className="w-full h-full object-cover rounded-[6px] bg-white"
+                              />
+                            ) : (
+                              <div className="w-full h-full rounded-[6px] bg-emerald-950/75 flex items-center justify-center text-amber-300">
+                                <PortalIcon
+                                  name={
+                                    draft.headerIconType === 'icon'
+                                      ? draft.headerIconName
+                                      : 'HeartHandshake'
+                                  }
+                                  className="w-3.5 h-3.5"
+                                />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-extrabold text-white truncate">
+                              {draft.headerBrandTitle.trim() || 'مؤسسه خیریه حضرت ام‌البنین (س)'}
+                            </div>
+                            <div className="text-[8px] text-emerald-300/80 truncate">
+                              {draft.headerBrandSubtitle.trim() || 'سامانه خدمات و نیازسنجی مردمی'}
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <h4 className="font-black text-sm text-slate-900">
-                            {draft.title.trim() || 'عنوان صفحه ورود اختصاصی'}
-                          </h4>
-                          {draft.subtitle.trim() && (
-                            <p className="text-[10px] text-slate-500 mt-1">{draft.subtitle.trim()}</p>
+
+                        <div className="flex items-center gap-1 bg-teal-950/75 px-2 py-1 rounded-lg border border-teal-600/40 text-[9px] text-teal-100 font-semibold shrink-0 max-w-[130px]">
+                          <UserCheck className="w-3 h-3 text-amber-300 shrink-0" />
+                          <span className="truncate">
+                            {draft.headerLeftBadgeText.trim() || 'پورتال اختصاصی مددجویان'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div
+                        className={`relative p-5 overflow-hidden min-h-[320px] flex items-center justify-center ${
+                          draft.bgDataUrl ? 'bg-slate-900' : 'bg-gradient-to-b from-slate-100 to-slate-50'
+                        }`}
+                      >
+                        {draft.bgDataUrl && (
+                          <>
+                            <img
+                              src={draft.bgDataUrl}
+                              alt="پس‌زمینه"
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-slate-950/55" />
+                          </>
+                        )}
+                        <div className="relative z-10 w-full bg-white/95 rounded-2xl shadow-xl p-5 space-y-3.5 text-center border border-slate-200/80">
+                          {draft.headerIconType === 'image' && draft.headerIconDataUrl ? (
+                            <img
+                              src={draft.headerIconDataUrl}
+                              alt="آیکون"
+                              className="w-12 h-12 rounded-xl object-cover mx-auto border border-slate-200 shadow-md bg-white p-0.5"
+                            />
+                          ) : (
+                            <div
+                              className={`w-12 h-12 rounded-xl bg-gradient-to-tr ${previewTheme.iconBox} text-white mx-auto flex items-center justify-center shadow-md`}
+                            >
+                              {draft.headerIconType === 'icon' ? (
+                                <PortalIcon name={draft.headerIconName} className="w-6 h-6" />
+                              ) : (
+                                <UserCheck className="w-6 h-6" />
+                              )}
+                            </div>
+                          )}
+                          <div>
+                            <h4 className="font-black text-sm text-slate-900">
+                              {draft.title.trim() || 'عنوان صفحه ورود اختصاصی'}
+                            </h4>
+                            {draft.subtitle.trim() && (
+                              <p className="text-[10px] text-slate-500 mt-1">{draft.subtitle.trim()}</p>
+                            )}
+                          </div>
+                          {draft.welcomeNote.trim() && (
+                            <div
+                              className={`p-2 rounded-lg border text-[10px] text-right leading-relaxed ${previewTheme.welcomeBox}`}
+                            >
+                              {draft.welcomeNote.trim()}
+                            </div>
+                          )}
+                          <div className="text-right space-y-1">
+                            <span className="text-[10px] font-bold text-slate-700 block">
+                              {draft.phoneLabel || 'شماره موبایل'} *
+                            </span>
+                            <div className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-left font-mono text-[11px] text-slate-400">
+                              09123456789
+                            </div>
+                          </div>
+                          <div
+                            className={`w-full py-2 rounded-xl bg-gradient-to-r ${previewTheme.button} text-white text-xs font-bold shadow`}
+                          >
+                            {draft.submitButtonText || 'ارسال کد تایید پیامکی'}
+                          </div>
+                          {draft.footerText.trim() && (
+                            <p className="text-[10px] text-slate-400 pt-2 border-t border-slate-100">
+                              {draft.footerText.trim()}
+                            </p>
                           )}
                         </div>
-                        {draft.welcomeNote.trim() && (
-                          <div
-                            className={`p-2 rounded-lg border text-[10px] text-right leading-relaxed ${previewTheme.welcomeBox}`}
-                          >
-                            {draft.welcomeNote.trim()}
-                          </div>
-                        )}
-                        <div className="text-right space-y-1">
-                          <span className="text-[10px] font-bold text-slate-700 block">
-                            {draft.phoneLabel || 'شماره موبایل'} *
-                          </span>
-                          <div className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-left font-mono text-[11px] text-slate-400">
-                            09123456789
-                          </div>
-                        </div>
-                        <div
-                          className={`w-full py-2 rounded-xl bg-gradient-to-r ${previewTheme.button} text-white text-xs font-bold shadow`}
-                        >
-                          {draft.submitButtonText || 'ارسال کد تایید پیامکی'}
-                        </div>
-                        {draft.footerText.trim() && (
-                          <p className="text-[10px] text-slate-400 pt-2 border-t border-slate-100">
-                            {draft.footerText.trim()}
-                          </p>
-                        )}
                       </div>
                     </div>
                   </div>

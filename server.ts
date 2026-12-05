@@ -204,6 +204,12 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'BeneficiaryNotification', column: 'programId', ddl: `ALTER TABLE "BeneficiaryNotification" ADD COLUMN "programId" INTEGER` },
       { table: 'PushSubscription', column: 'beneficiaryId', ddl: `ALTER TABLE "PushSubscription" ADD COLUMN "beneficiaryId" TEXT` },
       { table: 'PushSubscription', column: 'beneficiaryPhone', ddl: `ALTER TABLE "PushSubscription" ADD COLUMN "beneficiaryPhone" TEXT` },
+      { table: 'LoginPortal', column: 'headerBrandTitle', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerBrandTitle" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'headerBrandSubtitle', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerBrandSubtitle" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'headerLeftBadgeText', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerLeftBadgeText" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'headerIconType', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerIconType" TEXT NOT NULL DEFAULT 'default'` },
+      { table: 'LoginPortal', column: 'headerIconName', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerIconName" TEXT NOT NULL DEFAULT 'HeartHandshake'` },
+      { table: 'LoginPortal', column: 'headerIconDataUrl', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerIconDataUrl" TEXT` },
     ];
 
     try {
@@ -2475,6 +2481,17 @@ app.post(
           showLogo: body.showLogo !== false,
           showSupportPhone: body.showSupportPhone !== false,
           isActive: body.isActive !== false,
+          headerBrandTitle: String(body.headerBrandTitle || '').trim(),
+          headerBrandSubtitle: String(body.headerBrandSubtitle || '').trim(),
+          headerLeftBadgeText: String(body.headerLeftBadgeText || '').trim(),
+          headerIconType: ['default', 'icon', 'image'].includes(String(body.headerIconType))
+            ? String(body.headerIconType)
+            : 'default',
+          headerIconName: String(body.headerIconName || 'HeartHandshake').trim() || 'HeartHandshake',
+          headerIconDataUrl:
+            typeof body.headerIconDataUrl === 'string' && body.headerIconDataUrl.trim()
+              ? body.headerIconDataUrl.trim()
+              : null,
         },
       });
       res.json({ ...created, connectedPrograms: [] });
@@ -2531,6 +2548,31 @@ app.put(
       if (body.showLogo !== undefined) data.showLogo = Boolean(body.showLogo);
       if (body.showSupportPhone !== undefined) data.showSupportPhone = Boolean(body.showSupportPhone);
       if (body.isActive !== undefined) data.isActive = Boolean(body.isActive);
+      if (body.headerBrandTitle !== undefined) {
+        data.headerBrandTitle = String(body.headerBrandTitle || '').trim();
+      }
+      if (body.headerBrandSubtitle !== undefined) {
+        data.headerBrandSubtitle = String(body.headerBrandSubtitle || '').trim();
+      }
+      if (body.headerLeftBadgeText !== undefined) {
+        data.headerLeftBadgeText = String(body.headerLeftBadgeText || '').trim();
+      }
+      if (
+        body.headerIconType !== undefined &&
+        ['default', 'icon', 'image'].includes(String(body.headerIconType))
+      ) {
+        data.headerIconType = String(body.headerIconType);
+      }
+      if (body.headerIconName !== undefined) {
+        data.headerIconName =
+          String(body.headerIconName || 'HeartHandshake').trim() || 'HeartHandshake';
+      }
+      if (body.headerIconDataUrl !== undefined) {
+        data.headerIconDataUrl =
+          typeof body.headerIconDataUrl === 'string' && body.headerIconDataUrl.trim()
+            ? body.headerIconDataUrl.trim()
+            : null;
+      }
 
       const updated = await prisma.loginPortal.update({ where: { id }, data });
       const connectedPrograms = await prisma.program.findMany({
@@ -3063,6 +3105,12 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               showLogo: lp.showLogo !== false,
               showSupportPhone: lp.showSupportPhone !== false,
               isActive: lp.isActive !== false,
+              headerBrandTitle: lp.headerBrandTitle ?? '',
+              headerBrandSubtitle: lp.headerBrandSubtitle ?? '',
+              headerLeftBadgeText: lp.headerLeftBadgeText ?? '',
+              headerIconType: lp.headerIconType ?? 'default',
+              headerIconName: lp.headerIconName ?? 'HeartHandshake',
+              headerIconDataUrl: lp.headerIconDataUrl ?? null,
             },
             create: {
               id: lp.id || undefined,
@@ -3080,6 +3128,12 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               showLogo: lp.showLogo !== false,
               showSupportPhone: lp.showSupportPhone !== false,
               isActive: lp.isActive !== false,
+              headerBrandTitle: lp.headerBrandTitle ?? '',
+              headerBrandSubtitle: lp.headerBrandSubtitle ?? '',
+              headerLeftBadgeText: lp.headerLeftBadgeText ?? '',
+              headerIconType: lp.headerIconType ?? 'default',
+              headerIconName: lp.headerIconName ?? 'HeartHandshake',
+              headerIconDataUrl: lp.headerIconDataUrl ?? null,
             },
           });
         }

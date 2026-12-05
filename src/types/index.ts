@@ -108,6 +108,12 @@ export interface LoginPortal {
   showLogo: boolean;
   showSupportPhone: boolean;
   isActive: boolean;
+  headerBrandTitle?: string;
+  headerBrandSubtitle?: string;
+  headerLeftBadgeText?: string;
+  headerIconType?: 'default' | 'icon' | 'image' | string;
+  headerIconName?: string;
+  headerIconDataUrl?: string | null;
   connectedPrograms?: Array<{ id: number; title: string; cat: string }>;
   createdAt?: string;
   updatedAt?: string;

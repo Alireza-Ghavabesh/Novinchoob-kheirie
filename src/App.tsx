@@ -523,6 +523,7 @@ export default function App() {
       {/* Header */}
       <Header
         config={config}
+        portal={isDedicatedPortalPage ? activePortal : null}
         currentUser={
           isStandalonePage || isBeneficiaryEntryRoute || isDedicatedPortalPage ? null : currentUser
         }
@@ -682,11 +683,14 @@ export default function App() {
               <HeartHandshake className="w-4 h-4" />
             </div>
             <span className="text-slate-300 font-semibold">
-              {config?.instName || 'مؤسسه خیریه حضرت ام‌البنین (س)'}
+              {(isDedicatedPortalPage && activePortal?.headerBrandTitle?.trim()) ||
+                config?.instName ||
+                'مؤسسه خیریه حضرت ام‌البنین (س)'}
             </span>
             <span className="text-slate-600">|</span>
             <span className="text-[11px] text-slate-500">
-              سامانه جامع خدمات، نیازسنجی مردمی و پایش طرح‌ها
+              {(isDedicatedPortalPage && activePortal?.headerBrandSubtitle?.trim()) ||
+                'سامانه جامع خدمات، نیازسنجی مردمی و پایش طرح‌ها'}
             </span>
           </div>
 

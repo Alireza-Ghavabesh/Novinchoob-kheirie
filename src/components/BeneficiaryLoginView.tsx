@@ -17,6 +17,7 @@ import { api } from '../services/api';
 import { toEnglishDigits, toPersianDigits } from '../utils/persian';
 import { useWebOtp } from '../utils/useWebOtp';
 import { getLoginTheme, parseBeneficiaryLoginConfig } from '../utils/loginThemes';
+import { PortalIcon } from './PortalIcon';
 
 interface BeneficiaryLoginViewProps {
   config: AppConfig | null;
@@ -56,7 +57,10 @@ export const BeneficiaryLoginView: React.FC<BeneficiaryLoginViewProps> = ({
   }, [portal, defaultCfg]);
 
   const theme = getLoginTheme(pageCfg.theme);
-  const instName = config?.instName || 'مؤسسه خیریه حضرت ام‌البنین (س)';
+  const instName =
+    (portal?.headerBrandTitle && portal.headerBrandTitle.trim()) ||
+    config?.instName ||
+    'مؤسسه خیریه حضرت ام‌البنین (س)';
   const subtitleText =
     pageCfg.subtitle.trim() ||
     (portal
@@ -225,7 +229,21 @@ export const BeneficiaryLoginView: React.FC<BeneficiaryLoginViewProps> = ({
 
         <div className="bg-white/95 backdrop-blur-md rounded-3xl shadow-xl border border-slate-200/80 p-7 sm:p-8 space-y-6">
           <div className="text-center space-y-2.5">
-            {pageCfg.showLogo && config?.logoDataUrl ? (
+            {portal && portal.headerIconType === 'image' && portal.headerIconDataUrl ? (
+              <div className="w-16 h-16 rounded-2xl mx-auto overflow-hidden border border-slate-200 shadow-lg bg-white p-1">
+                <img
+                  src={portal.headerIconDataUrl}
+                  alt={instName}
+                  className="w-full h-full object-cover rounded-xl"
+                />
+              </div>
+            ) : portal && portal.headerIconType === 'icon' ? (
+              <div
+                className={`w-16 h-16 bg-gradient-to-tr ${theme.iconBox} rounded-2xl mx-auto flex items-center justify-center text-white shadow-lg`}
+              >
+                <PortalIcon name={portal.headerIconName} className="w-8 h-8" />
+              </div>
+            ) : pageCfg.showLogo && config?.logoDataUrl ? (
               <div className="w-16 h-16 rounded-2xl mx-auto overflow-hidden border border-slate-200 shadow-lg bg-white p-1">
                 <img
                   src={config.logoDataUrl}

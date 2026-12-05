@@ -13,7 +13,8 @@ import {
   ChevronDown,
   UserCheck,
 } from 'lucide-react';
-import { AppConfig, BeneficiaryAccount, StaffUser } from '../types';
+import { AppConfig, BeneficiaryAccount, LoginPortal, StaffUser } from '../types';
+import { PortalIcon } from './PortalIcon';
 
 export type AppView =
   | 'public'
@@ -24,6 +25,7 @@ export type AppView =
 
 interface HeaderProps {
   config: AppConfig | null;
+  portal?: LoginPortal | null;
   currentUser: StaffUser | null;
   currentBeneficiary?: BeneficiaryAccount | null;
   activeView: AppView;
@@ -37,6 +39,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   config,
+  portal = null,
   currentUser,
   currentBeneficiary,
   activeView,
@@ -49,7 +52,16 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const instName = config?.instName || 'مؤسسه خیریه حضرت ام‌البنین (س)';
+  const instName =
+    (portal?.headerBrandTitle && portal.headerBrandTitle.trim()) ||
+    config?.instName ||
+    'مؤسسه خیریه حضرت ام‌البنین (س)';
+  const brandSubtitle =
+    (portal?.headerBrandSubtitle && portal.headerBrandSubtitle.trim()) ||
+    'سامانه خدمات و نیازسنجی مردمی';
+  const leftBadgeText =
+    (portal?.headerLeftBadgeText && portal.headerLeftBadgeText.trim()) ||
+    'پورتال اختصاصی مددجویان';
   const isLockedBrand = standalone || beneficiaryOnly;
 
   const handleNav = (view: AppView) => {
@@ -63,14 +75,27 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white shadow-md sticky top-0 z-50 border-b border-emerald-700/40 backdrop-blur-md">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 sm:h-20">
-          {/* Logo & Institution Brand */}
+          {/* Logo & Institution Brand (Top-Right in RTL) */}
           <div
             onClick={() => !isLockedBrand && handleNav('public')}
             className={`flex items-center gap-2 sm:gap-3 min-w-0 ${isLockedBrand ? '' : 'cursor-pointer group'}`}
           >
             {/* Logo Emblem */}
             <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-amber-600 p-0.5 shadow-md group-hover:scale-105 transition-transform shrink-0 flex items-center justify-center">
-              {config?.logoDataUrl ? (
+              {portal && portal.headerIconType === 'image' && portal.headerIconDataUrl ? (
+                <img
+                  src={portal.headerIconDataUrl}
+                  alt={instName}
+                  className="w-full h-full object-cover rounded-[10px] bg-white"
+                />
+              ) : portal && portal.headerIconType === 'icon' ? (
+                <div className="w-full h-full rounded-[10px] bg-emerald-950/75 flex items-center justify-center text-amber-200">
+                  <PortalIcon
+                    name={portal.headerIconName}
+                    className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300 drop-shadow"
+                  />
+                </div>
+              ) : config?.logoDataUrl ? (
                 <img
                   src={config.logoDataUrl}
                   alt="لوگو مؤسسه"
@@ -89,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {instName}
               </h1>
               <p className="text-[10px] sm:text-xs text-emerald-300/80 font-medium truncate max-w-[200px] sm:max-w-md hidden xs:block">
-                سامانه خدمات و نیازسنجی مردمی
+                {brandSubtitle}
               </p>
             </div>
           </div>
@@ -124,7 +149,7 @@ export const Header: React.FC<HeaderProps> = ({
               ) : (
                 <div className="flex items-center gap-2 bg-teal-950/70 px-3 py-1.5 rounded-xl border border-teal-600/40 text-[11px] sm:text-xs text-teal-100 font-semibold">
                   <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
-                  <span>پورتال اختصاصی مددجویان</span>
+                  <span>{leftBadgeText}</span>
                 </div>
               )}
             </div>

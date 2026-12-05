@@ -321,11 +321,17 @@ model LoginPortal {
   footerText       String   @default("")
   theme            String   @default("emerald")
   bgDataUrl        String?
-  showLogo         Boolean  @default(true)
-  showSupportPhone Boolean  @default(false)
-  isActive         Boolean  @default(true)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  showLogo            Boolean  @default(true)
+  showSupportPhone    Boolean  @default(false)
+  isActive            Boolean  @default(true)
+  headerBrandTitle    String   @default("")
+  headerBrandSubtitle String   @default("")
+  headerLeftBadgeText String   @default("")
+  headerIconType      String   @default("default")
+  headerIconName      String   @default("HeartHandshake")
+  headerIconDataUrl   String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 }
 
 
