@@ -24,6 +24,23 @@ export function toEnglishDigits(str: string): string {
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
 }
 
+// Format numeric input string with 3-digit commas (e.g. "5000000" -> "5,000,000")
+export function formatBudgetInputWithCommas(raw: string | number | null | undefined): string {
+  if (raw === null || raw === undefined) return '';
+  const digits = toEnglishDigits(String(raw)).replace(/\D/g, '');
+  if (!digits) return '';
+  const normalized = digits.replace(/^0+(?=\d)/, '');
+  return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+export function parseBudgetInputNumber(raw: string | null | undefined): number | null {
+  const digits = toEnglishDigits(String(raw || '')).replace(/,/g, '').trim();
+  if (!digits) return null;
+  const num = Number(digits);
+  if (!Number.isFinite(num) || num < 0) return NaN;
+  return Math.round(num);
+}
+
 // Persian number to words converter
 export function numberToPersianWords(num: number): string {
   if (!num || num <= 0) return 'صفر تومان';

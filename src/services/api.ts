@@ -778,6 +778,7 @@ export const api = {
       note?: string | null;
       inspectionStatus?: string | null;
       proposedBudget?: number | null;
+      proposedBudgetNote?: string | null;
       expertMessage?: string | null;
       sendSms?: boolean;
       sendInApp?: boolean;

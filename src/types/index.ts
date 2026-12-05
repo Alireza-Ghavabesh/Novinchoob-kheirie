@@ -51,6 +51,7 @@ export interface BeneficiaryRequest {
   approvedBy?: string | null;
   inspectionStatus?: string | null;
   proposedBudget?: number | null;
+  proposedBudgetNote?: string | null;
   customFields?: string | null;
   beneficiaryId?: string | null;
   createdAt: string;
@@ -365,6 +366,7 @@ export interface CustomFormSubmission {
   note?: string | null;
   inspectionStatus?: string | null;
   proposedBudget?: number | null;
+  proposedBudgetNote?: string | null;
   expertMessage?: string | null;
   expertMessageAt?: string | null;
   expertMessageBy?: string | null;

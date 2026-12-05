@@ -8,8 +8,10 @@ import {
   StaffUser,
 } from '../../types';
 import {
+  formatBudgetInputWithCommas,
   formatToman,
   numberToPersianWords,
+  parseBudgetInputNumber,
   toEnglishDigits,
   toPersianDigits,
   getTodayShamsi,
@@ -58,6 +60,7 @@ import { canAccessForm, hasPermission, renderSmsTemplatePreview } from '../../ut
 import { CustomFormApplicantsPanel } from './CustomFormApplicantsPanel';
 import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
+import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
 import { PrintVoucherSheet, buildPublicRequestPrintableRows } from './PrintVoucherSheet';
 
 interface RequestsTabProps {
@@ -151,6 +154,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const [viewDetailsReq, setViewDetailsReq] = useState<BeneficiaryRequest | null>(null);
   const [detailInspectionInput, setDetailInspectionInput] = useState<string>('انجام نشده');
   const [detailProposedBudgetInput, setDetailProposedBudgetInput] = useState<string>('');
+  const [detailProposedBudgetNoteInput, setDetailProposedBudgetNoteInput] = useState<string>('');
   const [detailReviewSaving, setDetailReviewSaving] = useState(false);
   const [detailReviewMsg, setDetailReviewMsg] = useState('');
   const [detailReviewError, setDetailReviewError] = useState('');
@@ -260,10 +264,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       viewDetailsReq.inspectionStatus || configuredInspectionOptions[0] || 'انجام نشده'
     );
     setDetailProposedBudgetInput(
-      viewDetailsReq.proposedBudget !== null && viewDetailsReq.proposedBudget !== undefined
-        ? String(viewDetailsReq.proposedBudget)
-        : ''
+      formatBudgetInputWithCommas(viewDetailsReq.proposedBudget)
     );
+    setDetailProposedBudgetNoteInput(viewDetailsReq.proposedBudgetNote || '');
     setDetailReviewMsg('');
     setDetailReviewError('');
   }, [viewDetailsReq?.id, configuredInspectionOptions]);
@@ -305,25 +308,27 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
     if (!viewDetailsReq || (!canEditInspection && !canEditProposedBudget)) return;
     let parsedBudget: number | null | undefined = undefined;
     if (canEditProposedBudget) {
-      const rawBudget = toEnglishDigits(detailProposedBudgetInput).replace(/,/g, '').trim();
-      if (rawBudget !== '') {
-        const numVal = Number(rawBudget);
-        if (isNaN(numVal) || !isFinite(numVal) || numVal < 0) {
-          setDetailReviewError('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
-          return;
-        }
-        parsedBudget = Math.round(numVal);
-      } else {
-        parsedBudget = null;
+      const candidate = parseBudgetInputNumber(detailProposedBudgetInput);
+      if (candidate !== null && Number.isNaN(candidate)) {
+        setDetailReviewError('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
       }
+      parsedBudget = candidate;
     }
     setDetailReviewSaving(true);
     setDetailReviewError('');
     setDetailReviewMsg('');
     try {
-      const payload: { inspectionStatus?: string; proposedBudget?: number | null } = {};
+      const payload: {
+        inspectionStatus?: string;
+        proposedBudget?: number | null;
+        proposedBudgetNote?: string | null;
+      } = {};
       if (canEditInspection) payload.inspectionStatus = detailInspectionInput;
-      if (canEditProposedBudget) payload.proposedBudget = parsedBudget;
+      if (canEditProposedBudget) {
+        payload.proposedBudget = parsedBudget;
+        payload.proposedBudgetNote = detailProposedBudgetNoteInput.trim() || null;
+      }
       const updated = await api.updateRequest(viewDetailsReq.id, payload);
       setViewDetailsReq(updated);
       setDetailReviewMsg('تغییرات ارزیابی با موفقیت ذخیره شد.');
@@ -619,6 +624,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       'موضوع نیاز',
       'مبلغ درخواستی',
       'بودجه پیشنهادی (تومان)',
+      'توضیحات بودجه پیشنهادی',
       'مبلغ مصوب',
       'وضعیت',
       'وضعیت بازرسی میدانی',
@@ -653,6 +659,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         r.cat,
         r.requestedAmount,
         r.proposedBudget !== null && r.proposedBudget !== undefined ? r.proposedBudget : '',
+        r.proposedBudgetNote || '',
         r.approvedAmount,
         r.status,
         r.inspectionStatus || 'انجام نشده',
@@ -923,6 +930,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 <th className="py-3.5 px-4">موضوع نیاز</th>
                 <th className="py-3.5 px-4">مبلغ درخواستی / مصوب</th>
                 <th className="py-3.5 px-4">بودجه پیشنهادی</th>
+                <th className="py-3.5 px-4">توضیحات</th>
                 <th className="py-3.5 px-4">وضعیت</th>
                 <th className="py-3.5 px-4">وضعیت بازرسی میدانی</th>
                 <th className="py-3.5 px-4 text-center">عملیات کمیسیون</th>
@@ -931,7 +939,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-400">
+                  <td colSpan={10} className="py-8 text-center text-slate-400">
                     پرونده‌ای مطابق با فیلترهای انتخابی یافت نشد.
                   </td>
                 </tr>
@@ -989,6 +997,13 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                       ) : (
                         <span className="text-slate-400">ثبت نشده</span>
                       )}
+                    </td>
+
+                    <td className="py-3 px-4 align-middle">
+                      <BudgetNoteHoverCell
+                        note={req.proposedBudgetNote}
+                        budget={req.proposedBudget}
+                      />
                     </td>
 
                     <td className="py-3.5 px-4 whitespace-nowrap">
@@ -1662,6 +1677,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     ? `${formatToman(viewDetailsReq.proposedBudget)} تومان`
                     : 'ثبت نشده'}
                 </span>
+                {viewDetailsReq.proposedBudgetNote && (
+                  <p className="text-[11px] text-slate-600 mt-1 whitespace-pre-wrap break-words leading-relaxed">
+                    {viewDetailsReq.proposedBudgetNote}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1764,36 +1784,54 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     )}
 
                     {canEditProposedBudget && (
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          بودجه پیشنهادی (تومان)
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={detailProposedBudgetInput}
-                          onChange={(e) => setDetailProposedBudgetInput(e.target.value)}
-                          placeholder="مثلاً 5000000 (اختیاری)"
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
-                        />
-                        {(() => {
-                          const n = Number(
-                            toEnglishDigits(detailProposedBudgetInput).replace(/,/g, '').trim()
-                          );
-                          if (
-                            detailProposedBudgetInput.trim() !== '' &&
-                            !isNaN(n) &&
-                            isFinite(n) &&
-                            n >= 0
-                          ) {
-                            return (
-                              <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
-                                معادل: {numberToPersianWords(Math.round(n))}
-                              </span>
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            بودجه پیشنهادی (تومان)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={detailProposedBudgetInput}
+                            onChange={(e) =>
+                              setDetailProposedBudgetInput(
+                                formatBudgetInputWithCommas(e.target.value)
+                              )
+                            }
+                            placeholder="مثلاً 5,000,000 (اختیاری)"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                          />
+                          {(() => {
+                            const n = Number(
+                              toEnglishDigits(detailProposedBudgetInput).replace(/,/g, '').trim()
                             );
-                          }
-                          return null;
-                        })()}
+                            if (
+                              detailProposedBudgetInput.trim() !== '' &&
+                              !isNaN(n) &&
+                              isFinite(n) &&
+                              n >= 0
+                            ) {
+                              return (
+                                <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                  معادل: {numberToPersianWords(Math.round(n))}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            توضیحات
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={detailProposedBudgetNoteInput}
+                            onChange={(e) => setDetailProposedBudgetNoteInput(e.target.value)}
+                            placeholder="توضیحات تکمیلی درباره بودجه پیشنهادی (اختیاری)..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none text-xs focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
                       </div>
                     )}
                   </div>

@@ -210,6 +210,7 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'BeneficiaryRequest', column: 'beneficiaryId', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "beneficiaryId" TEXT` },
       { table: 'BeneficiaryRequest', column: 'inspectionStatus', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
       { table: 'BeneficiaryRequest', column: 'proposedBudget', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudget" REAL` },
+      { table: 'BeneficiaryRequest', column: 'proposedBudgetNote', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudgetNote" TEXT` },
       { table: 'CustomForm', column: 'showInBeneficiaryPortal', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "showInBeneficiaryPortal" BOOLEAN NOT NULL DEFAULT false` },
       { table: 'CustomForm', column: 'maxFileSizeMB', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "maxFileSizeMB" INTEGER NOT NULL DEFAULT 5` },
       { table: 'CustomForm', column: 'inspectionOptions', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "inspectionOptions" TEXT NOT NULL DEFAULT '[]'` },
@@ -219,6 +220,7 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'CustomFormSubmission', column: 'programId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "programId" INTEGER` },
       { table: 'CustomFormSubmission', column: 'inspectionStatus', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
       { table: 'CustomFormSubmission', column: 'proposedBudget', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudget" REAL` },
+      { table: 'CustomFormSubmission', column: 'proposedBudgetNote', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudgetNote" TEXT` },
       { table: 'CustomFormSubmission', column: 'expertMessage', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessage" TEXT` },
       { table: 'CustomFormSubmission', column: 'expertMessageAt', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessageAt" DATETIME` },
       { table: 'CustomFormSubmission', column: 'expertMessageBy', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessageBy" TEXT` },
@@ -1995,6 +1997,7 @@ app.put(
         approvedBy,
         inspectionStatus,
         proposedBudget,
+        proposedBudgetNote,
         name,
         phone,
         cat,
@@ -2033,11 +2036,11 @@ app.put(
         return res.status(403).json({ error: 'شما مجوز ثبت یا تغییر وضعیت بازرسی میدانی را ندارید.' });
       }
       if (
-        proposedBudget !== undefined &&
+        (proposedBudget !== undefined || proposedBudgetNote !== undefined) &&
         !userHasPerm(req.authUser, 'editProposedBudget') &&
         !userHasPerm(req.authUser, 'decideInbox')
       ) {
-        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی را ندارید.' });
+        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی و توضیحات آن را ندارید.' });
       }
 
     const data: any = {};
@@ -2059,6 +2062,10 @@ app.put(
         }
         data.proposedBudget = parsedBudget;
       }
+    }
+    if (proposedBudgetNote !== undefined) {
+      data.proposedBudgetNote =
+        proposedBudgetNote === null ? null : String(proposedBudgetNote).trim().slice(0, 4000) || null;
     }
     if (name) data.name = name;
     if (phone) data.phone = phone;
@@ -4446,6 +4453,7 @@ function formatCustomFormSubmissionRecord(sub: any) {
       typeof sub.proposedBudget === 'number' && Number.isFinite(sub.proposedBudget)
         ? sub.proposedBudget
         : null,
+    proposedBudgetNote: sub.proposedBudgetNote ?? null,
     data: safeJsonParseArray(sub.data),
     beneficiary: sub.beneficiary
       ? {
@@ -5573,6 +5581,7 @@ app.patch(
         note,
         inspectionStatus,
         proposedBudget,
+        proposedBudgetNote,
         expertMessage,
         sendSms,
         sendInApp,
@@ -5616,11 +5625,11 @@ app.patch(
         return res.status(403).json({ error: 'شما مجوز ثبت یا تغییر وضعیت بازرسی میدانی را ندارید.' });
       }
       if (
-        proposedBudget !== undefined &&
+        (proposedBudget !== undefined || proposedBudgetNote !== undefined) &&
         !userHasPerm(req.authUser, 'editProposedBudget') &&
         !canDecideForm
       ) {
-        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی را ندارید.' });
+        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی و توضیحات آن را ندارید.' });
       }
       if (sendInApp === true && !userHasPerm(req.authUser, 'sendBeneficiaryBell')) {
         return res.status(403).json({ error: 'شما مجوز ارسال اعلان در زنگوله پروفایل مددجو را ندارید.' });
@@ -5673,6 +5682,10 @@ app.patch(
           }
           data.proposedBudget = parsedBudget;
         }
+      }
+      if (proposedBudgetNote !== undefined) {
+        data.proposedBudgetNote =
+          proposedBudgetNote === null ? null : String(proposedBudgetNote).trim().slice(0, 4000) || null;
       }
       if (expertMessage !== undefined) {
         const cleanMsg = String(expertMessage || '').trim();
@@ -6095,7 +6108,7 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
         if (s.programId) {
           const key = `${s.programId}:${s.formId}`;
           if (!subByProgAndForm.has(key)) {
-            const { proposedBudget: _pb, ...safeSub } = formatCustomFormSubmissionRecord(s);
+            const { proposedBudget: _pb, proposedBudgetNote: _pbn, ...safeSub } = formatCustomFormSubmissionRecord(s);
             subByProgAndForm.set(key, safeSub);
           }
         }
@@ -6165,13 +6178,13 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
       ? await findBeneficiaryPublicRequest(beneficiary)
       : null;
     const publicRequest = rawPublicRequest
-      ? (({ proposedBudget: _pb, ...rest }) => rest)(rawPublicRequest)
+      ? (({ proposedBudget: _pb, proposedBudgetNote: _pbn, ...rest }) => rest)(rawPublicRequest)
       : null;
 
     const subMap = new Map<string, any>();
     for (const s of submissions) {
       if (!subMap.has(s.formId)) {
-        const { proposedBudget: _pb, ...safeSub } = formatCustomFormSubmissionRecord(s);
+        const { proposedBudget: _pb, proposedBudgetNote: _pbn, ...safeSub } = formatCustomFormSubmissionRecord(s);
         subMap.set(s.formId, safeSub);
       }
     }

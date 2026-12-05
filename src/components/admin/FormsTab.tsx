@@ -61,7 +61,14 @@ import {
   resolveInspectionDropdownOptions,
 } from '../../utils/publicFormConfig';
 import { api } from '../../services/api';
-import { formatToman, numberToPersianWords, toEnglishDigits, toPersianDigits } from '../../utils/persian';
+import {
+  formatBudgetInputWithCommas,
+  formatToman,
+  numberToPersianWords,
+  parseBudgetInputNumber,
+  toEnglishDigits,
+  toPersianDigits,
+} from '../../utils/persian';
 import { canAccessForm, hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
 import { EntitiesManagerSection } from './EntitiesManagerSection';
 import { FormFieldsEditor } from './FormFieldsEditor';
@@ -163,6 +170,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const [subNoteInput, setSubNoteInput] = useState('');
   const [subInspectionInput, setSubInspectionInput] = useState<string>(DEFAULT_INSPECTION_OPTIONS[0]);
   const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
+  const [subProposedBudgetNoteInput, setSubProposedBudgetNoteInput] = useState<string>('');
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
   const [subSendSms, setSubSendSms] = useState(true);
   const [subSendInApp, setSubSendInApp] = useState(true);
@@ -444,11 +452,8 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setSubNoteInput(sub.note || '');
     const defaultInsp = parseInspectionOptionsList(viewingForm?.inspectionOptions)[0] || 'انجام نشده';
     setSubInspectionInput(sub.inspectionStatus || defaultInsp);
-    setSubProposedBudgetInput(
-      sub.proposedBudget !== null && sub.proposedBudget !== undefined
-        ? String(sub.proposedBudget)
-        : ''
-    );
+    setSubProposedBudgetInput(formatBudgetInputWithCommas(sub.proposedBudget));
+    setSubProposedBudgetNoteInput(sub.proposedBudgetNote || '');
     setSubExpertMsgInput(sub.expertMessage || '');
     setSubSendSms(true);
     setSubSendInApp(canSendBell);
@@ -468,17 +473,12 @@ export const FormsTab: React.FC<FormsTabProps> = ({
 
     let parsedBudget: number | null | undefined = undefined;
     if (canEditProposedBudget) {
-      const rawBudget = toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim();
-      if (rawBudget !== '') {
-        const numBudget = Number(rawBudget);
-        if (isNaN(numBudget) || !isFinite(numBudget) || numBudget < 0) {
-          setErrorMsg('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
-          return;
-        }
-        parsedBudget = Math.round(numBudget);
-      } else {
-        parsedBudget = null;
+      const candidate = parseBudgetInputNumber(subProposedBudgetInput);
+      if (candidate !== null && Number.isNaN(candidate)) {
+        setErrorMsg('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
       }
+      parsedBudget = candidate;
     }
 
     setSavingSub(true);
@@ -491,6 +491,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         note: canDecideSub ? subNoteInput : undefined,
         inspectionStatus: canEditInspection ? subInspectionInput : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
+        proposedBudgetNote: canEditProposedBudget ? (subProposedBudgetNoteInput.trim() || null) : undefined,
         expertMessage: canNotifyAny || canDecideSub ? subExpertMsgInput : undefined,
         sendSms: canDecideSub ? subSendSms : false,
         sendInApp: canSendBell && hasMsg ? subSendInApp : false,
@@ -560,6 +561,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       'وضعیت',
       'وضعیت بازرسی میدانی',
       'بودجه پیشنهادی (تومان)',
+      'توضیحات بودجه پیشنهادی',
       'تاریخ ثبت',
       'پاسخ‌ها',
       'پیغام کارشناس',
@@ -590,6 +592,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
         s.inspectionStatus || 'انجام نشده',
         s.proposedBudget !== null && s.proposedBudget !== undefined ? s.proposedBudget : '',
+        s.proposedBudgetNote || '',
         new Date(s.createdAt).toLocaleDateString('fa-IR'),
         joinedData,
         s.expertMessage || '',
@@ -1593,6 +1596,14 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                                 </span>
                               )}
                             </div>
+                            {sub.proposedBudgetNote && (
+                              <p
+                                title={sub.proposedBudgetNote}
+                                className="text-[10px] text-slate-500 line-clamp-1"
+                              >
+                                توضیحات بودجه: {sub.proposedBudgetNote}
+                              </p>
+                            )}
                             {previewItem && (
                               <p className="text-[11px] text-slate-600 truncate">
                                 {previewItem.label}: {previewItem.value}
@@ -1736,36 +1747,54 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                               </div>
                             )}
                             {canEditProposedBudget && (
-                              <div>
-                                <label className="block font-semibold text-slate-700 mb-1">
-                                  بودجه پیشنهادی (تومان)
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={subProposedBudgetInput}
-                                  onChange={(e) => setSubProposedBudgetInput(e.target.value)}
-                                  placeholder="مثلاً 5000000 (یا خالی بگذارید)"
-                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
-                                />
-                                {(() => {
-                                  const n = Number(
-                                    toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim()
-                                  );
-                                  if (
-                                    subProposedBudgetInput.trim() !== '' &&
-                                    !isNaN(n) &&
-                                    isFinite(n) &&
-                                    n >= 0
-                                  ) {
-                                    return (
-                                      <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
-                                        معادل: {numberToPersianWords(Math.round(n))}
-                                      </span>
+                              <div className="space-y-2.5">
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">
+                                    بودجه پیشنهادی (تومان)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={subProposedBudgetInput}
+                                    onChange={(e) =>
+                                      setSubProposedBudgetInput(
+                                        formatBudgetInputWithCommas(e.target.value)
+                                      )
+                                    }
+                                    placeholder="مثلاً 5,000,000 (یا خالی بگذارید)"
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                                  />
+                                  {(() => {
+                                    const n = Number(
+                                      toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim()
                                     );
-                                  }
-                                  return null;
-                                })()}
+                                    if (
+                                      subProposedBudgetInput.trim() !== '' &&
+                                      !isNaN(n) &&
+                                      isFinite(n) &&
+                                      n >= 0
+                                    ) {
+                                      return (
+                                        <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                          معادل: {numberToPersianWords(Math.round(n))}
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-slate-700 mb-1">
+                                    توضیحات
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    value={subProposedBudgetNoteInput}
+                                    onChange={(e) => setSubProposedBudgetNoteInput(e.target.value)}
+                                    placeholder="توضیحات تکمیلی درباره بودجه پیشنهادی (اختیاری)..."
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none text-xs focus:ring-2 focus:ring-emerald-500"
+                                  />
+                                </div>
                               </div>
                             )}
                             {canDecideSub && (

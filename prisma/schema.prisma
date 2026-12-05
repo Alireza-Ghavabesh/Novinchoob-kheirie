@@ -66,9 +66,10 @@ model BeneficiaryRequest {
   note             String?
   approvedDate     String?
   approvedBy       String?
-  inspectionStatus String   @default("انجام نشده")
-  proposedBudget   Float?
-  customFields     String   @default("[]")
+  inspectionStatus   String   @default("انجام نشده")
+  proposedBudget     Float?
+  proposedBudgetNote String?
+  customFields       String   @default("[]")
   beneficiaryId    String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -271,9 +272,10 @@ model CustomFormSubmission {
   data             String              @default("[]")
   status           String              @default("NEW") // NEW, IN_REVIEW, NEEDS_INFO, APPROVED, REJECTED, REVIEWED, ARCHIVED
   note             String?
-  inspectionStatus String              @default("انجام نشده")
-  proposedBudget   Float?
-  expertMessage    String?
+  inspectionStatus   String              @default("انجام نشده")
+  proposedBudget     Float?
+  proposedBudgetNote String?
+  expertMessage      String?
   expertMessageAt  DateTime?
   expertMessageBy  String?
   createdAt        DateTime            @default(now())

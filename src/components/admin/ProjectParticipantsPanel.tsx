@@ -56,11 +56,19 @@ import {
   ProjectNotificationRule,
   ProjectRuleEvent,
 } from '../../utils/projectConditions';
-import { formatToman, numberToPersianWords, toEnglishDigits, toPersianDigits } from '../../utils/persian';
+import {
+  formatBudgetInputWithCommas,
+  formatToman,
+  numberToPersianWords,
+  parseBudgetInputNumber,
+  toEnglishDigits,
+  toPersianDigits,
+} from '../../utils/persian';
 import { hasPermission } from '../../utils/permissions';
 import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
+import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
 
 interface ProjectParticipantsPanelProps {
   program: Program;
@@ -141,6 +149,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [editStatus, setEditStatus] = useState('NEW');
   const [editInspectionStatus, setEditInspectionStatus] = useState('انجام نشده');
   const [editProposedBudget, setEditProposedBudget] = useState('');
+  const [editProposedBudgetNote, setEditProposedBudgetNote] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editExpertMsg, setEditExpertMsg] = useState('');
   const [detailSendInApp, setDetailSendInApp] = useState(true);
@@ -303,11 +312,8 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     setDetailSub(sub);
     setEditStatus(sub.status || 'NEW');
     setEditInspectionStatus(sub.inspectionStatus || defaultInsp);
-    setEditProposedBudget(
-      sub.proposedBudget !== null && sub.proposedBudget !== undefined
-        ? String(sub.proposedBudget)
-        : ''
-    );
+    setEditProposedBudget(formatBudgetInputWithCommas(sub.proposedBudget));
+    setEditProposedBudgetNote(sub.proposedBudgetNote || '');
     setEditNote(sub.note || '');
     setEditExpertMsg(sub.expertMessage || '');
     setDetailSendInApp(canBell);
@@ -327,17 +333,12 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
 
     let parsedBudget: number | null | undefined = undefined;
     if (canEditProposedBudget) {
-      const rawBudget = toEnglishDigits(editProposedBudget).replace(/,/g, '').trim();
-      if (rawBudget !== '') {
-        const numVal = Number(rawBudget);
-        if (isNaN(numVal) || !isFinite(numVal) || numVal < 0) {
-          setDetailFeedback('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
-          return;
-        }
-        parsedBudget = Math.round(numVal);
-      } else {
-        parsedBudget = null;
+      const candidate = parseBudgetInputNumber(editProposedBudget);
+      if (candidate !== null && Number.isNaN(candidate)) {
+        setDetailFeedback('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
       }
+      parsedBudget = candidate;
     }
 
     setDetailSaving(true);
@@ -348,6 +349,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
         note: canDecide ? editNote : undefined,
         inspectionStatus: canEditInspection ? editInspectionStatus : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
+        proposedBudgetNote: canEditProposedBudget ? (editProposedBudgetNote.trim() || null) : undefined,
         expertMessage: canNotifyAny || canDecide ? editExpertMsg : undefined,
         sendInApp: canBell && detailSendInApp && Boolean(editExpertMsg.trim()),
         sendDirectSms: canSms && detailSendSms,
@@ -388,6 +390,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
       'وضعیت',
       'وضعیت بازرسی میدانی',
       'بودجه پیشنهادی (تومان)',
+      'توضیحات بودجه پیشنهادی',
       'تاریخ ثبت',
       ...fieldHeaders,
     ];
@@ -414,6 +417,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
         CUSTOM_FORM_STATUS_LABELS[p.status] || p.status,
         p.inspectionStatus || 'انجام نشده',
         p.proposedBudget !== null && p.proposedBudget !== undefined ? p.proposedBudget : '',
+        p.proposedBudgetNote || '',
         new Date(p.createdAt).toLocaleDateString('fa-IR'),
         ...availableFormFields.map((f) => valById.get(f.id) || ''),
       ];
@@ -1038,6 +1042,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                       <th className="p-3 font-bold">وضعیت</th>
                       <th className="p-3 font-bold">بازرسی میدانی</th>
                       <th className="p-3 font-bold">بودجه پیشنهادی</th>
+                      <th className="p-3 font-bold">توضیحات</th>
                       <th className="p-3 font-bold">تاریخ ثبت</th>
                       <th className="p-3 font-bold text-center">عملیات</th>
                     </tr>
@@ -1119,6 +1124,12 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                             ) : (
                               <span className="text-slate-400">ثبت نشده</span>
                             )}
+                          </td>
+                          <td className="p-3 align-top">
+                            <BudgetNoteHoverCell
+                              note={sub.proposedBudgetNote}
+                              budget={sub.proposedBudget}
+                            />
                           </td>
                           <td className="p-3 text-slate-500 whitespace-nowrap">
                             {new Date(sub.createdAt).toLocaleDateString('fa-IR')}
@@ -1631,34 +1642,50 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                         </div>
                       )}
                       {canEditProposedBudget && (
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">بودجه پیشنهادی (تومان)</label>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={editProposedBudget}
-                            onChange={(e) => setEditProposedBudget(e.target.value)}
-                            placeholder="مثلاً 5000000 (اختیاری)"
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
-                          />
-                          {(() => {
-                            const n = Number(
-                              toEnglishDigits(editProposedBudget).replace(/,/g, '').trim()
-                            );
-                            if (
-                              editProposedBudget.trim() !== '' &&
-                              !isNaN(n) &&
-                              isFinite(n) &&
-                              n >= 0
-                            ) {
-                              return (
-                                <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
-                                  معادل: {numberToPersianWords(Math.round(n))}
-                                </span>
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">بودجه پیشنهادی (تومان)</label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={editProposedBudget}
+                              onChange={(e) =>
+                                setEditProposedBudget(
+                                  formatBudgetInputWithCommas(e.target.value)
+                                )
+                              }
+                              placeholder="مثلاً 5,000,000 (اختیاری)"
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                            />
+                            {(() => {
+                              const n = Number(
+                                toEnglishDigits(editProposedBudget).replace(/,/g, '').trim()
                               );
-                            }
-                            return null;
-                          })()}
+                              if (
+                                editProposedBudget.trim() !== '' &&
+                                !isNaN(n) &&
+                                isFinite(n) &&
+                                n >= 0
+                              ) {
+                                return (
+                                  <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                    معادل: {numberToPersianWords(Math.round(n))}
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">توضیحات</label>
+                            <textarea
+                              rows={2}
+                              value={editProposedBudgetNote}
+                              onChange={(e) => setEditProposedBudgetNote(e.target.value)}
+                              placeholder="توضیحات تکمیلی درباره بودجه پیشنهادی (اختیاری)..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                          </div>
                         </div>
                       )}
                       {canDecide && (

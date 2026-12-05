@@ -42,8 +42,10 @@ import {
 } from '../../utils/publicFormConfig';
 import { api } from '../../services/api';
 import {
+  formatBudgetInputWithCommas,
   formatToman,
   numberToPersianWords,
+  parseBudgetInputNumber,
   toEnglishDigits,
   toPersianDigits,
 } from '../../utils/persian';
@@ -51,6 +53,7 @@ import { hasPermission, renderSmsTemplatePreview } from '../../utils/permissions
 import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
+import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
 
 interface CustomFormApplicantsPanelProps {
   form: CustomForm;
@@ -167,6 +170,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
   const [subStatusInput, setSubStatusInput] = useState<CustomFormSubmissionStatus>('NEW');
   const [subInspectionInput, setSubInspectionInput] = useState<string>('انجام نشده');
   const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
+  const [subProposedBudgetNoteInput, setSubProposedBudgetNoteInput] = useState<string>('');
   const [subNoteInput, setSubNoteInput] = useState('');
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
   const [subSendInApp, setSubSendInApp] = useState(true);
@@ -286,11 +290,8 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
     setSubInspectionInput(
       sub.inspectionStatus || configuredInspectionOptions[0] || 'انجام نشده'
     );
-    setSubProposedBudgetInput(
-      sub.proposedBudget !== null && sub.proposedBudget !== undefined
-        ? String(sub.proposedBudget)
-        : ''
-    );
+    setSubProposedBudgetInput(formatBudgetInputWithCommas(sub.proposedBudget));
+    setSubProposedBudgetNoteInput(sub.proposedBudgetNote || '');
     setSubNoteInput(sub.note || '');
     setSubExpertMsgInput(sub.expertMessage || '');
     setSubSendInApp(canSendBell);
@@ -311,17 +312,12 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
 
     let parsedBudget: number | null | undefined = undefined;
     if (canEditProposedBudget) {
-      const rawBudget = toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim();
-      if (rawBudget !== '') {
-        const numVal = Number(rawBudget);
-        if (isNaN(numVal) || !isFinite(numVal) || numVal < 0) {
-          setSubError('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
-          return;
-        }
-        parsedBudget = Math.round(numVal);
-      } else {
-        parsedBudget = null;
+      const candidate = parseBudgetInputNumber(subProposedBudgetInput);
+      if (candidate !== null && Number.isNaN(candidate)) {
+        setSubError('مبلغ بودجه پیشنهادی باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
       }
+      parsedBudget = candidate;
     }
 
     setSavingSub(true);
@@ -334,6 +330,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
         note: canDecide ? subNoteInput : undefined,
         inspectionStatus: canEditInspection ? subInspectionInput : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
+        proposedBudgetNote: canEditProposedBudget ? (subProposedBudgetNoteInput.trim() || null) : undefined,
         expertMessage: canNotifyAny || canDecide ? subExpertMsgInput : undefined,
         sendSms: canDecide ? subSendRules : false,
         sendInApp: canSendBell && hasMsg ? subSendInApp : false,
@@ -468,6 +465,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       'وضعیت پرونده',
       'وضعیت بازرسی میدانی',
       'بودجه پیشنهادی (تومان)',
+      'توضیحات بودجه پیشنهادی',
       'تاریخ ثبت',
       'اطلاعات ثبت‌شده در فرم',
       'پیام کارشناس',
@@ -497,6 +495,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
         CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
         s.inspectionStatus || 'انجام نشده',
         s.proposedBudget !== null && s.proposedBudget !== undefined ? s.proposedBudget : '',
+        s.proposedBudgetNote || '',
         new Date(s.createdAt).toLocaleDateString('fa-IR'),
         joined,
         s.expertMessage || '',
@@ -655,19 +654,20 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 <th className="py-3.5 px-4">وضعیت پرونده</th>
                 <th className="py-3.5 px-4">وضعیت بازرسی میدانی</th>
                 <th className="py-3.5 px-4">بودجه پیشنهادی</th>
+                <th className="py-3.5 px-4">توضیحات</th>
                 <th className="py-3.5 px-4 text-center">عملیات بررسی</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     در حال بارگذاری فهرست متقاضیان این فرم...
                   </td>
                 </tr>
               ) : filteredSubmissions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     هیچ رکوردی با فیلترهای انتخاب‌شده برای این فرم یافت نشد.
                   </td>
                 </tr>
@@ -788,6 +788,13 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                         ) : (
                           <span className="text-slate-400">ثبت نشده</span>
                         )}
+                      </td>
+
+                      <td className="py-3 px-3 align-top">
+                        <BudgetNoteHoverCell
+                          note={sub.proposedBudgetNote}
+                          budget={sub.proposedBudget}
+                        />
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -944,36 +951,54 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                       </div>
                     )}
                     {canEditProposedBudget && (
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          بودجه پیشنهادی (تومان)
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={subProposedBudgetInput}
-                          onChange={(e) => setSubProposedBudgetInput(e.target.value)}
-                          placeholder="مثلاً 5000000 (اختیاری)"
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
-                        />
-                        {(() => {
-                          const n = Number(
-                            toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim()
-                          );
-                          if (
-                            subProposedBudgetInput.trim() !== '' &&
-                            !isNaN(n) &&
-                            isFinite(n) &&
-                            n >= 0
-                          ) {
-                            return (
-                              <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
-                                معادل: {numberToPersianWords(Math.round(n))}
-                              </span>
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            بودجه پیشنهادی (تومان)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={subProposedBudgetInput}
+                            onChange={(e) =>
+                              setSubProposedBudgetInput(
+                                formatBudgetInputWithCommas(e.target.value)
+                              )
+                            }
+                            placeholder="مثلاً 5,000,000 (اختیاری)"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-emerald-500"
+                          />
+                          {(() => {
+                            const n = Number(
+                              toEnglishDigits(subProposedBudgetInput).replace(/,/g, '').trim()
                             );
-                          }
-                          return null;
-                        })()}
+                            if (
+                              subProposedBudgetInput.trim() !== '' &&
+                              !isNaN(n) &&
+                              isFinite(n) &&
+                              n >= 0
+                            ) {
+                              return (
+                                <span className="block text-[10px] text-emerald-700 font-semibold mt-1">
+                                  معادل: {numberToPersianWords(Math.round(n))}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            توضیحات
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={subProposedBudgetNoteInput}
+                            onChange={(e) => setSubProposedBudgetNoteInput(e.target.value)}
+                            placeholder="توضیحات تکمیلی درباره بودجه پیشنهادی (اختیاری)..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none text-xs focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
                       </div>
                     )}
                     {canDecide && (
