@@ -782,6 +782,7 @@ export const api = {
       inspectionStatus?: string | null;
       proposedBudget?: number | null;
       proposedBudgetNote?: string | null;
+      paymentType?: string | null;
       approvedAmount?: number;
       approvedDate?: string | null;
       approvedBy?: string | null;
@@ -947,6 +948,10 @@ export const api = {
     notifications?: BeneficiaryNotification[];
     unreadNotificationsCount?: number;
     pushSubscribedCount?: number;
+    portalVisibility?: {
+      showApprovedAmountInBeneficiaryPortal: boolean;
+      showRejectionReasonInBeneficiaryPortal: boolean;
+    };
   }> => {
     const query = portalSlug ? `?portalSlug=${encodeURIComponent(portalSlug)}` : '';
     const res = await beneficiaryAuthFetch(`/api/beneficiary/portal${query}`);

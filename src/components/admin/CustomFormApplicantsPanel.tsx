@@ -55,6 +55,7 @@ import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
+import { PaymentTypeRadioGroup } from './PaymentTypeRadioGroup';
 import { ManagementAlertButton } from './ManagementAlertModal';
 
 interface CustomFormApplicantsPanelProps {
@@ -176,6 +177,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
   const [subInspectionInput, setSubInspectionInput] = useState<string>('انجام نشده');
   const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
   const [subProposedBudgetNoteInput, setSubProposedBudgetNoteInput] = useState<string>('');
+  const [subPaymentTypeInput, setSubPaymentTypeInput] = useState<string>('');
   const [subApprovedAmountInput, setSubApprovedAmountInput] = useState<string>('');
   const [subNoteInput, setSubNoteInput] = useState('');
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
@@ -299,6 +301,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
     );
     setSubProposedBudgetInput(formatBudgetInputWithCommas(sub.proposedBudget));
     setSubProposedBudgetNoteInput(sub.proposedBudgetNote || '');
+    setSubPaymentTypeInput(sub.paymentType || '');
     setSubApprovedAmountInput(
       sub.approvedAmount && sub.approvedAmount > 0
         ? formatBudgetInputWithCommas(sub.approvedAmount)
@@ -375,6 +378,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
         inspectionStatus: canEditInspection ? subInspectionInput : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
         proposedBudgetNote: canEditProposedBudget ? (subProposedBudgetNoteInput.trim() || null) : undefined,
+        paymentType: canEditProposedBudget ? (subPaymentTypeInput || null) : undefined,
         approvedAmount: canApproveAmount ? parsedApprovedAmount : undefined,
         expertMessage: canNotifyAny || canDecide ? subExpertMsgInput : undefined,
         sendSms: canDecide ? subSendRules : false,
@@ -510,6 +514,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       'وضعیت پرونده',
       'وضعیت بازرسی میدانی',
       'بودجه پیشنهادی (تومان)',
+      'نوع پرداخت',
       'توضیحات بودجه پیشنهادی',
       'تاریخ ثبت',
       'اطلاعات ثبت‌شده در فرم',
@@ -540,6 +545,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
         CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
         s.inspectionStatus || 'انجام نشده',
         s.proposedBudget !== null && s.proposedBudget !== undefined ? s.proposedBudget : '',
+        s.paymentType || '',
         s.proposedBudgetNote || '',
         new Date(s.createdAt).toLocaleDateString('fa-IR'),
         joined,
@@ -846,6 +852,11 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                             <span className="text-slate-400">ثبت نشده</span>
                           )}
                         </div>
+                        {sub.paymentType && (
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                            نوع پرداخت: {sub.paymentType}
+                          </span>
+                        )}
                         <BudgetNoteHoverCell
                           note={sub.proposedBudgetNote}
                           budget={sub.proposedBudget}
@@ -1042,6 +1053,11 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                             return null;
                           })()}
                         </div>
+                        <PaymentTypeRadioGroup
+                          name={`sub-payment-type-${selectedSub.id}`}
+                          value={subPaymentTypeInput}
+                          onChange={setSubPaymentTypeInput}
+                        />
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
                             توضیحات

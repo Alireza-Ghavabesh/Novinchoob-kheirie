@@ -107,6 +107,10 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
   const [publicExpanded, setPublicExpanded] = useState(true);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [portalVisibility, setPortalVisibility] = useState({
+    showApprovedAmountInBeneficiaryPortal: Boolean(config?.showApprovedAmountInBeneficiaryPortal),
+    showRejectionReasonInBeneficiaryPortal: Boolean(config?.showRejectionReasonInBeneficiaryPortal),
+  });
   const [toast, setToast] = useState<{
     type: 'success' | 'error';
     title: string;
@@ -230,6 +234,16 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
       const isPubEnabled = Boolean(data.publicFormEnabled);
       setPublicFormEnabled(isPubEnabled);
       setPublicRequest(data.publicRequest || null);
+      if (data.portalVisibility) {
+        setPortalVisibility({
+          showApprovedAmountInBeneficiaryPortal: Boolean(
+            data.portalVisibility.showApprovedAmountInBeneficiaryPortal
+          ),
+          showRejectionReasonInBeneficiaryPortal: Boolean(
+            data.portalVisibility.showRejectionReasonInBeneficiaryPortal
+          ),
+        });
+      }
       setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       if (isPubEnabled) {
         hydratePublicForm(data.publicRequest || null, activeAcc);
@@ -595,19 +609,28 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const showApprovedAmount = portalVisibility.showApprovedAmountInBeneficiaryPortal;
+  const showRejectionReason = portalVisibility.showRejectionReasonInBeneficiaryPortal;
+
   const totalActiveFormsCount = items.length + (publicFormEnabled ? 1 : 0);
   const submittedCount =
     items.filter((it) => Boolean(it.submission)).length +
     (publicFormEnabled && publicRequest ? 1 : 0);
+  const effectivePublicNote =
+    publicRequest && (publicRequest.status !== 'REJECTED' || showRejectionReason)
+      ? publicRequest.note || ''
+      : '';
   const publicReqHasAlert =
     publicFormEnabled &&
     Boolean(publicRequest) &&
-    (Boolean(publicRequest?.note?.trim()) || publicRequest?.status === 'NEEDS_INFO');
-  const expertAlerts = items.filter(
-    (it) =>
-      it.submission &&
-      (Boolean(it.submission.expertMessage?.trim()) || it.submission.status === 'NEEDS_INFO')
-  );
+    (Boolean(effectivePublicNote.trim()) || publicRequest?.status === 'NEEDS_INFO');
+  const expertAlerts = items.filter((it) => {
+    if (!it.submission) return false;
+    if (it.submission.status === 'REJECTED' && !showRejectionReason) {
+      return false;
+    }
+    return Boolean(it.submission.expertMessage?.trim()) || it.submission.status === 'NEEDS_INFO';
+  });
   const totalAlertsCount = expertAlerts.length + (publicReqHasAlert ? 1 : 0);
 
   const unreadNotifCount = notifications.filter((n) => !n.isRead).length;
@@ -943,9 +966,9 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
                       </span>
                     )}
                   </div>
-                  {publicRequest.note && (
+                  {effectivePublicNote && (
                     <p className="text-amber-950 font-semibold leading-relaxed whitespace-pre-wrap">
-                      {publicRequest.note}
+                      {effectivePublicNote}
                     </p>
                   )}
                 </div>
@@ -1068,11 +1091,13 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
                         {PUBLIC_REQ_STATUS_LABELS[publicRequest.status] || publicRequest.status}
                       </span>
                     )}
-                    {publicRequest?.status === 'APPROVED' && publicRequest.approvedAmount > 0 && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-[11px] font-bold">
-                        مبلغ مصوب: {formatToman(publicRequest.approvedAmount)}
-                      </span>
-                    )}
+                    {showApprovedAmount &&
+                      publicRequest?.status === 'APPROVED' &&
+                      publicRequest.approvedAmount > 0 && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-[11px] font-bold">
+                          مبلغ مصوب: {formatToman(publicRequest.approvedAmount)}
+                        </span>
+                      )}
                   </div>
                   {publicFormSchema.description && (
                     <p className="text-xs text-slate-500 leading-relaxed">
@@ -1112,14 +1137,14 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
 
               {publicExpanded && (
                 <div className="p-5 sm:p-6 space-y-5">
-                  {publicRequest?.note && (
+                  {effectivePublicNote && (
                     <div className="p-4 rounded-xl bg-amber-50 border-r-4 border-amber-500 space-y-1 text-xs">
                       <span className="font-extrabold text-amber-950 flex items-center gap-1.5">
                         <MessageSquareWarning className="w-4 h-4 text-amber-600" />
                         یادداشت کارشناس درباره پرونده شما:
                       </span>
                       <p className="text-amber-950 font-semibold leading-relaxed whitespace-pre-wrap pt-1">
-                        {publicRequest.note}
+                        {effectivePublicNote}
                       </p>
                     </div>
                   )}
@@ -1515,6 +1540,13 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
                           {CUSTOM_FORM_STATUS_LABELS[submission.status] || submission.status}
                         </span>
                       )}
+                      {showApprovedAmount &&
+                        submission?.status === 'APPROVED' &&
+                        Number(submission.approvedAmount || 0) > 0 && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-[11px] font-bold">
+                            مبلغ مصوب: {formatToman(Number(submission.approvedAmount || 0))}
+                          </span>
+                        )}
                     </div>
                     {form.description && (
                       <p className="text-xs text-slate-500 leading-relaxed">{form.description}</p>
@@ -1548,32 +1580,37 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
                 {isExpanded && (
                   <div className="p-5 sm:p-6 space-y-5">
                     {/* Expert Message inside form card */}
-                    {submission?.expertMessage && (
-                      <div className="p-4 rounded-xl bg-amber-50 border-r-4 border-amber-500 space-y-1 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-extrabold text-amber-950 flex items-center gap-1.5">
-                            <MessageSquareWarning className="w-4 h-4 text-amber-600" />
-                            پیغام کارشناس درباره این درخواست:
-                          </span>
-                          {submission.expertMessageAt && (
-                            <span className="text-[11px] text-amber-800 flex items-center gap-1">
-                              <Clock className="w-3 h-3" />
-                              {new Date(submission.expertMessageAt).toLocaleString('fa-IR')}
+                    {submission &&
+                      (submission.status !== 'REJECTED' || showRejectionReason) &&
+                      submission.expertMessage && (
+                        <div className="p-4 rounded-xl bg-amber-50 border-r-4 border-amber-500 space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-amber-950 flex items-center gap-1.5">
+                              <MessageSquareWarning className="w-4 h-4 text-amber-600" />
+                              پیغام کارشناس درباره این درخواست:
                             </span>
-                          )}
+                            {submission.expertMessageAt && (
+                              <span className="text-[11px] text-amber-800 flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {new Date(submission.expertMessageAt).toLocaleString('fa-IR')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-amber-950 font-semibold leading-relaxed whitespace-pre-wrap pt-1">
+                            {submission.expertMessage}
+                          </p>
                         </div>
-                        <p className="text-amber-950 font-semibold leading-relaxed whitespace-pre-wrap pt-1">
-                          {submission.expertMessage}
-                        </p>
-                      </div>
-                    )}
+                      )}
 
-                    {submission?.note && !submission?.expertMessage && (
-                      <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs">
-                        <span className="font-bold">یادداشت وضعیت: </span>
-                        <span>{submission.note}</span>
-                      </div>
-                    )}
+                    {submission &&
+                      (submission.status !== 'REJECTED' || showRejectionReason) &&
+                      submission.note &&
+                      !submission.expertMessage && (
+                        <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs">
+                          <span className="font-bold">یادداشت وضعیت: </span>
+                          <span>{submission.note}</span>
+                        </div>
+                      )}
 
                     {formErr && (
                       <div className="p-3.5 rounded-xl bg-rose-50 border-r-4 border-rose-500 text-rose-800 text-xs flex items-center gap-2">

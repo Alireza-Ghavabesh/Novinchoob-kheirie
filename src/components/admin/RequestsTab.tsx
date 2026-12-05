@@ -62,6 +62,7 @@ import { CustomFormApplicantsPanel } from './CustomFormApplicantsPanel';
 import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
+import { PaymentTypeRadioGroup } from './PaymentTypeRadioGroup';
 import { PrintVoucherSheet, buildPublicRequestPrintableRows } from './PrintVoucherSheet';
 import { ManagementAlertButton } from './ManagementAlertModal';
 
@@ -157,6 +158,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const [detailInspectionInput, setDetailInspectionInput] = useState<string>('انجام نشده');
   const [detailProposedBudgetInput, setDetailProposedBudgetInput] = useState<string>('');
   const [detailProposedBudgetNoteInput, setDetailProposedBudgetNoteInput] = useState<string>('');
+  const [detailPaymentTypeInput, setDetailPaymentTypeInput] = useState<string>('');
   const [detailApprovedAmountInput, setDetailApprovedAmountInput] = useState<string>('');
   const [detailStatusInput, setDetailStatusInput] = useState<'PENDING' | 'APPROVED' | 'NEEDS_INFO' | 'REJECTED'>('PENDING');
   const [detailNoteInput, setDetailNoteInput] = useState<string>('');
@@ -276,6 +278,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       formatBudgetInputWithCommas(viewDetailsReq.proposedBudget)
     );
     setDetailProposedBudgetNoteInput(viewDetailsReq.proposedBudgetNote || '');
+    setDetailPaymentTypeInput(viewDetailsReq.paymentType || '');
     setDetailApprovedAmountInput(
       viewDetailsReq.approvedAmount && viewDetailsReq.approvedAmount > 0
         ? formatBudgetInputWithCommas(viewDetailsReq.approvedAmount)
@@ -355,6 +358,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         inspectionStatus?: string;
         proposedBudget?: number | null;
         proposedBudgetNote?: string | null;
+        paymentType?: string | null;
         approvedAmount?: number;
         status?: 'PENDING' | 'APPROVED' | 'NEEDS_INFO' | 'REJECTED';
         note?: string | null;
@@ -365,6 +369,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       if (canEditProposedBudget) {
         payload.proposedBudget = parsedBudget;
         payload.proposedBudgetNote = detailProposedBudgetNoteInput.trim() || null;
+        payload.paymentType = detailPaymentTypeInput || null;
       }
       if (canApproveAmount) {
         payload.approvedAmount = parsedApprovedAmount;
@@ -694,6 +699,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       'موضوع نیاز',
       'مبلغ درخواستی',
       'بودجه پیشنهادی (تومان)',
+      'نوع پرداخت',
       'توضیحات بودجه پیشنهادی',
       'مبلغ مصوب',
       'وضعیت',
@@ -729,6 +735,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         r.cat,
         r.requestedAmount,
         r.proposedBudget !== null && r.proposedBudget !== undefined ? r.proposedBudget : '',
+        r.paymentType || '',
         r.proposedBudgetNote || '',
         r.approvedAmount,
         r.status,
@@ -1080,6 +1087,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                           <span className="text-slate-400">ثبت نشده</span>
                         )}
                       </div>
+                      {req.paymentType && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                          نوع پرداخت: {req.paymentType}
+                        </span>
+                      )}
                       <BudgetNoteHoverCell
                         note={req.proposedBudgetNote}
                         budget={req.proposedBudget}
@@ -1757,6 +1769,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     ? `${formatToman(viewDetailsReq.proposedBudget)} تومان`
                     : 'ثبت نشده'}
                 </span>
+                {viewDetailsReq.paymentType && (
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                    نوع پرداخت: {viewDetailsReq.paymentType}
+                  </span>
+                )}
                 {viewDetailsReq.proposedBudgetNote && (
                   <p className="text-[11px] text-slate-600 mt-1 whitespace-pre-wrap break-words leading-relaxed">
                     {viewDetailsReq.proposedBudgetNote}
@@ -1900,6 +1917,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                             return null;
                           })()}
                         </div>
+                        <PaymentTypeRadioGroup
+                          name={`req-payment-type-${viewDetailsReq.id}`}
+                          value={detailPaymentTypeInput}
+                          onChange={setDetailPaymentTypeInput}
+                        />
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
                             توضیحات

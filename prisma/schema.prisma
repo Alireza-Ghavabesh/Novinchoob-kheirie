@@ -30,9 +30,11 @@ model AppConfig {
   adminLoginSlug         String   @default("admin-portal")
   beneficiaryLoginSlug   String   @default("beneficiary")
   hideAdminLoginButton   Boolean  @default(true)
-  beneficiaryLoginConfig String   @default("")
-  programFormConfig      String   @default("")
-  updatedAt              DateTime @updatedAt
+  beneficiaryLoginConfig                 String   @default("")
+  programFormConfig                      String   @default("")
+  showApprovedAmountInBeneficiaryPortal  Boolean  @default(false)
+  showRejectionReasonInBeneficiaryPortal Boolean  @default(false)
+  updatedAt                              DateTime @updatedAt
 }
 
 model NeedCategory {
@@ -69,6 +71,7 @@ model BeneficiaryRequest {
   inspectionStatus   String    @default("انجام نشده")
   proposedBudget     Float?
   proposedBudgetNote String?
+  paymentType        String?
   sentToManagement   Boolean   @default(false)
   sentToManagementAt DateTime?
   sentToManagementBy String?
@@ -280,6 +283,7 @@ model CustomFormSubmission {
   inspectionStatus   String              @default("انجام نشده")
   proposedBudget     Float?
   proposedBudgetNote String?
+  paymentType        String?
   approvedAmount     Float               @default(0)
   approvedDate       String?
   approvedBy         String?

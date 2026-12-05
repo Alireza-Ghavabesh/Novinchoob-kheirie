@@ -69,6 +69,7 @@ import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
+import { PaymentTypeRadioGroup } from './PaymentTypeRadioGroup';
 
 interface ProjectParticipantsPanelProps {
   program: Program;
@@ -150,6 +151,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [editInspectionStatus, setEditInspectionStatus] = useState('انجام نشده');
   const [editProposedBudget, setEditProposedBudget] = useState('');
   const [editProposedBudgetNote, setEditProposedBudgetNote] = useState('');
+  const [editPaymentType, setEditPaymentType] = useState('');
   const [editApprovedAmount, setEditApprovedAmount] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editExpertMsg, setEditExpertMsg] = useState('');
@@ -318,6 +320,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     setEditInspectionStatus(sub.inspectionStatus || defaultInsp);
     setEditProposedBudget(formatBudgetInputWithCommas(sub.proposedBudget));
     setEditProposedBudgetNote(sub.proposedBudgetNote || '');
+    setEditPaymentType(sub.paymentType || '');
     setEditApprovedAmount(
       sub.approvedAmount && sub.approvedAmount > 0
         ? formatBudgetInputWithCommas(sub.approvedAmount)
@@ -390,6 +393,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
         inspectionStatus: canEditInspection ? editInspectionStatus : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
         proposedBudgetNote: canEditProposedBudget ? (editProposedBudgetNote.trim() || null) : undefined,
+        paymentType: canEditProposedBudget ? (editPaymentType || null) : undefined,
         approvedAmount: canApproveAmount ? parsedApprovedAmount : undefined,
         expertMessage: canNotifyAny || canDecide ? editExpertMsg : undefined,
         sendInApp: canBell && detailSendInApp && Boolean(editExpertMsg.trim()),
@@ -431,6 +435,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
       'وضعیت',
       'وضعیت بازرسی میدانی',
       'بودجه پیشنهادی (تومان)',
+      'نوع پرداخت',
       'توضیحات بودجه پیشنهادی',
       'تاریخ ثبت',
       ...fieldHeaders,
@@ -458,6 +463,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
         CUSTOM_FORM_STATUS_LABELS[p.status] || p.status,
         p.inspectionStatus || 'انجام نشده',
         p.proposedBudget !== null && p.proposedBudget !== undefined ? p.proposedBudget : '',
+        p.paymentType || '',
         p.proposedBudgetNote || '',
         new Date(p.createdAt).toLocaleDateString('fa-IR'),
         ...availableFormFields.map((f) => valById.get(f.id) || ''),
@@ -1166,6 +1172,11 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                                 <span className="text-slate-400">ثبت نشده</span>
                               )}
                             </div>
+                            {sub.paymentType && (
+                              <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                نوع پرداخت: {sub.paymentType}
+                              </span>
+                            )}
                             <BudgetNoteHoverCell
                               note={sub.proposedBudgetNote}
                               budget={sub.proposedBudget}
@@ -1716,6 +1727,11 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                               return null;
                             })()}
                           </div>
+                          <PaymentTypeRadioGroup
+                            name={`proj-payment-type-${detailSub.id}`}
+                            value={editPaymentType}
+                            onChange={setEditPaymentType}
+                          />
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">توضیحات</label>
                             <textarea

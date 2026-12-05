@@ -112,6 +112,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setHideAdminLoginButton(config.hideAdminLoginButton !== false);
   }, [config?.beneficiaryLoginSlug, config?.adminLoginSlug, config?.hideAdminLoginButton]);
 
+  // Beneficiary Portal Visibility Settings (default false = hidden)
+  const [showApprovedInPortal, setShowApprovedInPortal] = useState(
+    Boolean(config?.showApprovedAmountInBeneficiaryPortal)
+  );
+  const [showRejectionInPortal, setShowRejectionInPortal] = useState(
+    Boolean(config?.showRejectionReasonInBeneficiaryPortal)
+  );
+  const [savingPortalVisibility, setSavingPortalVisibility] = useState(false);
+  const [portalVisSuccess, setPortalVisSuccess] = useState(false);
+  const [portalVisError, setPortalVisError] = useState('');
+
+  React.useEffect(() => {
+    if (!config) return;
+    setShowApprovedInPortal(Boolean(config.showApprovedAmountInBeneficiaryPortal));
+    setShowRejectionInPortal(Boolean(config.showRejectionReasonInBeneficiaryPortal));
+  }, [config?.showApprovedAmountInBeneficiaryPortal, config?.showRejectionReasonInBeneficiaryPortal]);
+
   // Login Page Customization State
   const [loginTitle, setLoginTitle] = useState(
     config?.loginTitle || 'ورود به پنل کادر خیریه'
@@ -281,6 +298,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       setLoginCfgError('خطا در ذخیره تنظیمات هویتی');
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleSavePortalVisibility = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPortalVisibility(true);
+    setPortalVisSuccess(false);
+    setPortalVisError('');
+    try {
+      const updated = await api.updateConfig({
+        showApprovedAmountInBeneficiaryPortal: showApprovedInPortal,
+        showRejectionReasonInBeneficiaryPortal: showRejectionInPortal,
+      });
+      onConfigUpdated(updated);
+      setPortalVisSuccess(true);
+      setTimeout(() => setPortalVisSuccess(false), 3500);
+    } catch (err: any) {
+      setPortalVisError(err?.message || 'خطا در ذخیره تنظیمات نمایش پروفایل مددجو');
+    } finally {
+      setSavingPortalVisibility(false);
     }
   };
 
@@ -743,6 +780,121 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <span>مشاهده</span>
             </a>
           </div>
+        </div>
+      </form>
+
+      {/* Beneficiary Portal Visibility Controls */}
+      <form
+        onSubmit={handleSavePortalVisibility}
+        className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+              <EyeOff className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-base text-slate-900">
+                تنظیمات نمایش اطلاعات در پروفایل مددجو
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                تعیین کنید مبلغ مصوب مدیریت و پیام علت عدم تأیید درخواست (در صورت رد شدن پرونده) به مددجو نمایش داده شود یا خیر.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingPortalVisibility}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow transition cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <Save className="w-4 h-4 text-amber-400" />
+            <span>{savingPortalVisibility ? 'در حال ذخیره...' : 'ذخیره تنظیمات نمایش'}</span>
+          </button>
+        </div>
+
+        {portalVisError && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{portalVisError}</span>
+          </div>
+        )}
+
+        {portalVisSuccess && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
+            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>تنظیمات نمایش اطلاعات در پروفایل مددجو با موفقیت ذخیره شد.</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <label
+            className={`flex items-start gap-3 p-4 rounded-2xl border transition cursor-pointer ${
+              showApprovedInPortal
+                ? 'bg-emerald-50/70 border-emerald-300'
+                : 'bg-slate-50/80 border-slate-200 hover:bg-slate-100/70'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={showApprovedInPortal}
+              onChange={(e) => setShowApprovedInPortal(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+            />
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-extrabold text-slate-900">
+                  نمایش مبلغ مصوب در پروفایل مددجو
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    showApprovedInPortal
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {showApprovedInPortal ? 'فعال (نمایش داده می‌شود)' : 'مخفی (پیش‌فرض)'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                در حالت پیش‌فرض (غیرفعال)، مبلغ مصوب مدیریت در پروفایل مددجو نمایش داده نمی‌شود و فقط وضعیت پرونده نمایش داده می‌شود.
+              </p>
+            </div>
+          </label>
+
+          <label
+            className={`flex items-start gap-3 p-4 rounded-2xl border transition cursor-pointer ${
+              showRejectionInPortal
+                ? 'bg-amber-50/70 border-amber-300'
+                : 'bg-slate-50/80 border-slate-200 hover:bg-slate-100/70'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={showRejectionInPortal}
+              onChange={(e) => setShowRejectionInPortal(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded text-amber-600 focus:ring-amber-500"
+            />
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-extrabold text-slate-900">
+                  نمایش پیام عدم تأیید درخواست در پروفایل مددجو
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    showRejectionInPortal
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {showRejectionInPortal ? 'فعال (نمایش داده می‌شود)' : 'مخفی (پیش‌فرض)'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                در حالت پیش‌فرض (غیرفعال)، هنگام عدم تأیید یا رد شدن درخواست از فهرست، پیام یا علت رد در پروفایل مددجو نمایش داده نمی‌شود.
+              </p>
+            </div>
+          </label>
         </div>
       </form>
 

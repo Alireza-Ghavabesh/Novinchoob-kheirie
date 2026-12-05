@@ -85,6 +85,7 @@ import { PublicFormBuilderSection } from './PublicFormBuilderSection';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { TablePagination } from './TablePagination';
 import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
+import { PaymentTypeRadioGroup } from './PaymentTypeRadioGroup';
 
 interface FormsTabProps {
   currentUser?: StaffUser;
@@ -185,6 +186,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const [subInspectionInput, setSubInspectionInput] = useState<string>(DEFAULT_INSPECTION_OPTIONS[0]);
   const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
   const [subProposedBudgetNoteInput, setSubProposedBudgetNoteInput] = useState<string>('');
+  const [subPaymentTypeInput, setSubPaymentTypeInput] = useState<string>('');
   const [subApprovedAmountInput, setSubApprovedAmountInput] = useState<string>('');
   const [sendingCartableSub, setSendingCartableSub] = useState(false);
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
@@ -476,6 +478,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setSubInspectionInput(sub.inspectionStatus || defaultInsp);
     setSubProposedBudgetInput(formatBudgetInputWithCommas(sub.proposedBudget));
     setSubProposedBudgetNoteInput(sub.proposedBudgetNote || '');
+    setSubPaymentTypeInput(sub.paymentType || '');
     setSubApprovedAmountInput(
       sub.approvedAmount && sub.approvedAmount > 0
         ? formatBudgetInputWithCommas(sub.approvedAmount)
@@ -551,6 +554,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         inspectionStatus: canEditInspection ? subInspectionInput : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
         proposedBudgetNote: canEditProposedBudget ? (subProposedBudgetNoteInput.trim() || null) : undefined,
+        paymentType: canEditProposedBudget ? (subPaymentTypeInput || null) : undefined,
         approvedAmount: canApproveAmount ? parsedApprovedAmount : undefined,
         expertMessage: canNotifyAny || canDecideSub ? subExpertMsgInput : undefined,
         sendSms: canDecideSub ? subSendSms : false,
@@ -621,6 +625,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       'وضعیت',
       'وضعیت بازرسی میدانی',
       'بودجه پیشنهادی (تومان)',
+      'نوع پرداخت',
       'توضیحات بودجه پیشنهادی',
       'تاریخ ثبت',
       'پاسخ‌ها',
@@ -652,6 +657,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
         s.inspectionStatus || 'انجام نشده',
         s.proposedBudget !== null && s.proposedBudget !== undefined ? s.proposedBudget : '',
+        s.paymentType || '',
         s.proposedBudgetNote || '',
         new Date(s.createdAt).toLocaleDateString('fa-IR'),
         joinedData,
@@ -1662,6 +1668,11 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                                   بودجه: {formatToman(sub.proposedBudget)} تومان
                                 </span>
                               )}
+                              {sub.paymentType && (
+                                <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                  نوع پرداخت: {sub.paymentType}
+                                </span>
+                              )}
                             </div>
                             <BudgetNoteHoverCell
                               note={sub.proposedBudgetNote}
@@ -1871,6 +1882,11 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                                     return null;
                                   })()}
                                 </div>
+                                <PaymentTypeRadioGroup
+                                  name={`forms-sub-payment-type-${selectedSub.id}`}
+                                  value={subPaymentTypeInput}
+                                  onChange={setSubPaymentTypeInput}
+                                />
                                 <div>
                                   <label className="block font-semibold text-slate-700 mb-1">
                                     توضیحات

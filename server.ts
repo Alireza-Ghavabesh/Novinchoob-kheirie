@@ -181,6 +181,8 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'AppConfig', column: 'hideAdminLoginButton', ddl: `ALTER TABLE "AppConfig" ADD COLUMN "hideAdminLoginButton" BOOLEAN NOT NULL DEFAULT true` },
       { table: 'AppConfig', column: 'beneficiaryLoginConfig', ddl: `ALTER TABLE "AppConfig" ADD COLUMN "beneficiaryLoginConfig" TEXT NOT NULL DEFAULT ''` },
       { table: 'AppConfig', column: 'programFormConfig', ddl: `ALTER TABLE "AppConfig" ADD COLUMN "programFormConfig" TEXT NOT NULL DEFAULT ''` },
+      { table: 'AppConfig', column: 'showApprovedAmountInBeneficiaryPortal', ddl: `ALTER TABLE "AppConfig" ADD COLUMN "showApprovedAmountInBeneficiaryPortal" BOOLEAN NOT NULL DEFAULT false` },
+      { table: 'AppConfig', column: 'showRejectionReasonInBeneficiaryPortal', ddl: `ALTER TABLE "AppConfig" ADD COLUMN "showRejectionReasonInBeneficiaryPortal" BOOLEAN NOT NULL DEFAULT false` },
       { table: 'Program', column: 'customFields', ddl: `ALTER TABLE "Program" ADD COLUMN "customFields" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'Program', column: 'fieldSchema', ddl: `ALTER TABLE "Program" ADD COLUMN "fieldSchema" TEXT NOT NULL DEFAULT ''` },
       { table: 'Program', column: 'loginPortalId', ddl: `ALTER TABLE "Program" ADD COLUMN "loginPortalId" TEXT` },
@@ -212,6 +214,7 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'BeneficiaryRequest', column: 'inspectionStatus', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
       { table: 'BeneficiaryRequest', column: 'proposedBudget', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudget" REAL` },
       { table: 'BeneficiaryRequest', column: 'proposedBudgetNote', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudgetNote" TEXT` },
+      { table: 'BeneficiaryRequest', column: 'paymentType', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "paymentType" TEXT` },
       { table: 'BeneficiaryRequest', column: 'sentToManagement', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "sentToManagement" BOOLEAN NOT NULL DEFAULT false` },
       { table: 'BeneficiaryRequest', column: 'sentToManagementAt', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "sentToManagementAt" DATETIME` },
       { table: 'BeneficiaryRequest', column: 'sentToManagementBy', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "sentToManagementBy" TEXT` },
@@ -227,6 +230,7 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'CustomFormSubmission', column: 'inspectionStatus', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
       { table: 'CustomFormSubmission', column: 'proposedBudget', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudget" REAL` },
       { table: 'CustomFormSubmission', column: 'proposedBudgetNote', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudgetNote" TEXT` },
+      { table: 'CustomFormSubmission', column: 'paymentType', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "paymentType" TEXT` },
       { table: 'CustomFormSubmission', column: 'approvedAmount', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "approvedAmount" REAL NOT NULL DEFAULT 0` },
       { table: 'CustomFormSubmission', column: 'approvedDate', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "approvedDate" TEXT` },
       { table: 'CustomFormSubmission', column: 'approvedBy', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "approvedBy" TEXT` },
@@ -1021,9 +1025,14 @@ function isStaffRequestAuthorized(req: express.Request): boolean {
 
 function shapeConfigForResponse(config: any, req: express.Request) {
   if (!config) return config;
+  const extraFlags = {
+    showApprovedAmountInBeneficiaryPortal: Boolean(config.showApprovedAmountInBeneficiaryPortal),
+    showRejectionReasonInBeneficiaryPortal: Boolean(config.showRejectionReasonInBeneficiaryPortal),
+  };
   if (isStaffRequestAuthorized(req)) {
     return {
       ...config,
+      ...extraFlags,
       adminLoginSlug: config.adminLoginSlug || 'admin-portal',
       beneficiaryLoginSlug: config.beneficiaryLoginSlug || 'beneficiary',
       hideAdminLoginButton: config.hideAdminLoginButton !== false,
@@ -1032,6 +1041,7 @@ function shapeConfigForResponse(config: any, req: express.Request) {
   const { adminLoginSlug: _hidden, ...publicSafeConfig } = config;
   return {
     ...publicSafeConfig,
+    ...extraFlags,
     beneficiaryLoginSlug: config.beneficiaryLoginSlug || 'beneficiary',
     hideAdminLoginButton: config.hideAdminLoginButton !== false,
   };
@@ -1122,11 +1132,22 @@ app.put('/api/config', requireAuth, async (req: AuthenticatedRequest, res) => {
       'hideAdminLoginButton',
       'beneficiaryLoginConfig',
       'programFormConfig',
+      'showApprovedAmountInBeneficiaryPortal',
+      'showRejectionReasonInBeneficiaryPortal',
     ];
     const updateData: any = {};
     for (const key of allowedFields) {
       if (req.body[key] !== undefined) {
-        updateData[key] = key === 'appDomain' ? normalizeAppDomain(req.body[key]) : req.body[key];
+        if (key === 'appDomain') {
+          updateData[key] = normalizeAppDomain(req.body[key]);
+        } else if (
+          key === 'showApprovedAmountInBeneficiaryPortal' ||
+          key === 'showRejectionReasonInBeneficiaryPortal'
+        ) {
+          updateData[key] = Boolean(req.body[key]);
+        } else {
+          updateData[key] = req.body[key];
+        }
       }
     }
 
@@ -2027,6 +2048,7 @@ app.put(
         inspectionStatus,
         proposedBudget,
         proposedBudgetNote,
+        paymentType,
         sentToManagement,
         managementNote,
         name,
@@ -2076,11 +2098,11 @@ app.put(
         return res.status(403).json({ error: 'شما مجوز ثبت یا تغییر وضعیت بازرسی میدانی را ندارید.' });
       }
       if (
-        (proposedBudget !== undefined || proposedBudgetNote !== undefined) &&
+        (proposedBudget !== undefined || proposedBudgetNote !== undefined || paymentType !== undefined) &&
         !userHasPerm(req.authUser, 'editProposedBudget') &&
         !userHasPerm(req.authUser, 'decideInbox')
       ) {
-        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی و توضیحات آن را ندارید.' });
+        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی، نوع پرداخت و توضیحات آن را ندارید.' });
       }
       if (
         (sentToManagement !== undefined || managementNote !== undefined) &&
@@ -2127,6 +2149,16 @@ app.put(
     if (proposedBudgetNote !== undefined) {
       data.proposedBudgetNote =
         proposedBudgetNote === null ? null : String(proposedBudgetNote).trim().slice(0, 4000) || null;
+    }
+    if (paymentType !== undefined) {
+      const normalizedPayType = paymentType === null ? '' : String(paymentType).trim();
+      if (!normalizedPayType) {
+        data.paymentType = null;
+      } else if (normalizedPayType === 'موردی' || normalizedPayType === 'مستمری بگیر') {
+        data.paymentType = normalizedPayType;
+      } else {
+        return res.status(400).json({ error: 'نوع پرداخت باید یکی از گزینه‌های «موردی» یا «مستمری بگیر» باشد.' });
+      }
     }
     if (sentToManagement !== undefined) {
       const isSent = Boolean(sentToManagement);
@@ -3570,6 +3602,8 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
           publicFormConfig: data.config.publicFormConfig ?? '',
           beneficiaryLoginConfig: data.config.beneficiaryLoginConfig ?? '',
           programFormConfig: data.config.programFormConfig ?? '',
+          showApprovedAmountInBeneficiaryPortal: Boolean(data.config.showApprovedAmountInBeneficiaryPortal),
+          showRejectionReasonInBeneficiaryPortal: Boolean(data.config.showRejectionReasonInBeneficiaryPortal),
         },
         create: {
           id: 1,
@@ -3582,6 +3616,8 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
           publicFormConfig: data.config.publicFormConfig ?? '',
           beneficiaryLoginConfig: data.config.beneficiaryLoginConfig ?? '',
           programFormConfig: data.config.programFormConfig ?? '',
+          showApprovedAmountInBeneficiaryPortal: Boolean(data.config.showApprovedAmountInBeneficiaryPortal),
+          showRejectionReasonInBeneficiaryPortal: Boolean(data.config.showRejectionReasonInBeneficiaryPortal),
         },
       });
     }
@@ -4531,6 +4567,7 @@ function formatCustomFormSubmissionRecord(sub: any) {
         ? sub.proposedBudget
         : null,
     proposedBudgetNote: sub.proposedBudgetNote ?? null,
+    paymentType: sub.paymentType ?? null,
     approvedAmount:
       typeof sub.approvedAmount === 'number' && Number.isFinite(sub.approvedAmount)
         ? sub.approvedAmount
@@ -5684,6 +5721,7 @@ app.patch(
         inspectionStatus,
         proposedBudget,
         proposedBudgetNote,
+        paymentType,
         approvedAmount,
         approvedDate,
         approvedBy,
@@ -5745,11 +5783,11 @@ app.patch(
         return res.status(403).json({ error: 'شما مجوز ثبت یا تغییر وضعیت بازرسی میدانی را ندارید.' });
       }
       if (
-        (proposedBudget !== undefined || proposedBudgetNote !== undefined) &&
+        (proposedBudget !== undefined || proposedBudgetNote !== undefined || paymentType !== undefined) &&
         !userHasPerm(req.authUser, 'editProposedBudget') &&
         !canDecideForm
       ) {
-        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی و توضیحات آن را ندارید.' });
+        return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی، نوع پرداخت و توضیحات آن را ندارید.' });
       }
       if (
         (sentToManagement !== undefined || managementNote !== undefined) &&
@@ -5814,6 +5852,16 @@ app.patch(
       if (proposedBudgetNote !== undefined) {
         data.proposedBudgetNote =
           proposedBudgetNote === null ? null : String(proposedBudgetNote).trim().slice(0, 4000) || null;
+      }
+      if (paymentType !== undefined) {
+        const normalizedPayType = paymentType === null ? '' : String(paymentType).trim();
+        if (!normalizedPayType) {
+          data.paymentType = null;
+        } else if (normalizedPayType === 'موردی' || normalizedPayType === 'مستمری بگیر') {
+          data.paymentType = normalizedPayType;
+        } else {
+          return res.status(400).json({ error: 'نوع پرداخت باید یکی از گزینه‌های «موردی» یا «مستمری بگیر» باشد.' });
+        }
       }
       if (approvedAmount !== undefined) {
         const parsedApproved = Number(approvedAmount);
@@ -6687,12 +6735,82 @@ function buildBeneficiaryNotificationWhere(beneficiary: { id: string; phone: str
   return { OR: orConditions };
 }
 
+async function getBeneficiaryPortalVisibility() {
+  const cfg = await prisma.appConfig.findUnique({
+    where: { id: 1 },
+    select: {
+      showApprovedAmountInBeneficiaryPortal: true,
+      showRejectionReasonInBeneficiaryPortal: true,
+    },
+  });
+  return {
+    showApprovedAmountInBeneficiaryPortal: Boolean(cfg?.showApprovedAmountInBeneficiaryPortal),
+    showRejectionReasonInBeneficiaryPortal: Boolean(cfg?.showRejectionReasonInBeneficiaryPortal),
+  };
+}
+
+function sanitizePublicRequestForBeneficiary(
+  rawPublicRequest: any,
+  vis: { showApprovedAmountInBeneficiaryPortal: boolean; showRejectionReasonInBeneficiaryPortal: boolean }
+) {
+  if (!rawPublicRequest) return null;
+  const {
+    proposedBudget: _pb,
+    proposedBudgetNote: _pbn,
+    paymentType: _pt,
+    sentToManagement: _stm,
+    sentToManagementAt: _stma,
+    sentToManagementBy: _stmb,
+    managementNote: _mn,
+    ...rest
+  } = rawPublicRequest;
+  if (!vis.showApprovedAmountInBeneficiaryPortal) {
+    rest.approvedAmount = 0;
+    rest.approvedDate = null;
+    rest.approvedBy = null;
+  }
+  if (!vis.showRejectionReasonInBeneficiaryPortal && rest.status === 'REJECTED') {
+    rest.note = null;
+  }
+  return rest;
+}
+
+function sanitizeSubmissionForBeneficiary(
+  rawSub: any,
+  vis: { showApprovedAmountInBeneficiaryPortal: boolean; showRejectionReasonInBeneficiaryPortal: boolean }
+) {
+  if (!rawSub) return null;
+  const {
+    proposedBudget: _pb,
+    proposedBudgetNote: _pbn,
+    paymentType: _pt,
+    sentToManagement: _stm,
+    sentToManagementAt: _stma,
+    sentToManagementBy: _stmb,
+    managementNote: _mn,
+    ...safeSub
+  } = formatCustomFormSubmissionRecord(rawSub);
+  if (!vis.showApprovedAmountInBeneficiaryPortal) {
+    safeSub.approvedAmount = 0;
+    safeSub.approvedDate = null;
+    safeSub.approvedBy = null;
+  }
+  if (!vis.showRejectionReasonInBeneficiaryPortal && safeSub.status === 'REJECTED') {
+    safeSub.note = null;
+    safeSub.expertMessage = null;
+    safeSub.expertMessageAt = null;
+    safeSub.expertMessageBy = null;
+  }
+  return safeSub;
+}
+
 app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: BeneficiaryRequestContext, res) => {
   try {
     const beneficiary = req.authBeneficiary!;
     const notifWhere = buildBeneficiaryNotificationWhere(beneficiary);
     const normalizedPhone = normalizeIranMobile(beneficiary.phone);
     const rawPortalSlug = typeof req.query.portalSlug === 'string' ? sanitizePortalSlug(req.query.portalSlug) : '';
+    const portalVisibility = await getBeneficiaryPortalVisibility();
 
     if (rawPortalSlug) {
       const portal = await prisma.loginPortal.findUnique({ where: { slug: rawPortalSlug } });
@@ -6745,16 +6863,7 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
         if (s.programId) {
           const key = `${s.programId}:${s.formId}`;
           if (!subByProgAndForm.has(key)) {
-            const {
-              proposedBudget: _pb,
-              proposedBudgetNote: _pbn,
-              sentToManagement: _stm,
-              sentToManagementAt: _stma,
-              sentToManagementBy: _stmb,
-              managementNote: _mn,
-              ...safeSub
-            } = formatCustomFormSubmissionRecord(s);
-            subByProgAndForm.set(key, safeSub);
+            subByProgAndForm.set(key, sanitizeSubmissionForBeneficiary(s, portalVisibility));
           }
         }
       }
@@ -6784,6 +6893,7 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
       return res.json({
         beneficiary,
         portal,
+        portalVisibility,
         publicFormEnabled: false,
         publicRequest: null,
         notifications,
@@ -6822,37 +6932,19 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
     const rawPublicRequest = publicFormEnabled
       ? await findBeneficiaryPublicRequest(beneficiary)
       : null;
-    const publicRequest = rawPublicRequest
-      ? (({
-          proposedBudget: _pb,
-          proposedBudgetNote: _pbn,
-          sentToManagement: _stm,
-          sentToManagementAt: _stma,
-          sentToManagementBy: _stmb,
-          managementNote: _mn,
-          ...rest
-        }) => rest)(rawPublicRequest)
-      : null;
+    const publicRequest = sanitizePublicRequestForBeneficiary(rawPublicRequest, portalVisibility);
 
     const subMap = new Map<string, any>();
     for (const s of submissions) {
       if (!subMap.has(s.formId)) {
-        const {
-          proposedBudget: _pb,
-          proposedBudgetNote: _pbn,
-          sentToManagement: _stm,
-          sentToManagementAt: _stma,
-          sentToManagementBy: _stmb,
-          managementNote: _mn,
-          ...safeSub
-        } = formatCustomFormSubmissionRecord(s);
-        subMap.set(s.formId, safeSub);
+        subMap.set(s.formId, sanitizeSubmissionForBeneficiary(s, portalVisibility));
       }
     }
 
     res.json({
       beneficiary,
       portal: null,
+      portalVisibility,
       publicFormEnabled,
       publicRequest,
       notifications,
@@ -7121,7 +7213,8 @@ const handleBeneficiaryPublicRequestUpsert = async (
           status: nextStatus,
         },
       });
-      return res.json(updated);
+      const portalVis = await getBeneficiaryPortalVisibility();
+      return res.json(sanitizePublicRequestForBeneficiary(updated, portalVis));
     }
 
     const shamsiYear = new Date().getFullYear() - 621;
@@ -7162,7 +7255,8 @@ const handleBeneficiaryPublicRequestUpsert = async (
       })
       .catch((e) => console.error('Beneficiary public request SMS trigger error:', e));
 
-    res.json(created);
+    const portalVis = await getBeneficiaryPortalVisibility();
+    res.json(sanitizePublicRequestForBeneficiary(created, portalVis));
   } catch (error) {
     res.status(500).json({ error: 'خطا در ثبت فرم درخواست عمومی مددجو', details: String(error) });
   }
@@ -7271,7 +7365,8 @@ const handleBeneficiaryFormSubmitOrUpdate = async (
         }).catch(() => undefined);
       }
 
-      return res.json(formatCustomFormSubmissionRecord(updated));
+      const portalVis = await getBeneficiaryPortalVisibility();
+      return res.json(sanitizeSubmissionForBeneficiary(updated, portalVis));
     }
 
     const shamsiYear = new Date().getFullYear() - 621;
@@ -7311,7 +7406,8 @@ const handleBeneficiaryFormSubmitOrUpdate = async (
       }).catch(() => undefined);
     }
 
-    res.json(formatCustomFormSubmissionRecord(created));
+    const portalVis = await getBeneficiaryPortalVisibility();
+    res.json(sanitizeSubmissionForBeneficiary(created, portalVis));
   } catch (error) {
     res.status(500).json({ error: 'خطا در ثبت اطلاعات فرم', details: String(error) });
   }

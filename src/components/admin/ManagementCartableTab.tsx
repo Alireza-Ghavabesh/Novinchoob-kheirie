@@ -69,6 +69,7 @@ type UnifiedCartableItem =
       inspectionStatus: string;
       proposedBudget: number | null;
       proposedBudgetNote: string | null;
+      paymentType: string | null;
       approvedAmount: number;
       status: string;
       statusLabel: string;
@@ -91,6 +92,7 @@ type UnifiedCartableItem =
       inspectionStatus: string;
       proposedBudget: number | null;
       proposedBudgetNote: string | null;
+      paymentType: string | null;
       approvedAmount: number;
       status: string;
       statusLabel: string;
@@ -203,6 +205,7 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
       inspectionStatus: r.inspectionStatus || 'انجام نشده',
       proposedBudget: r.proposedBudget ?? null,
       proposedBudgetNote: r.proposedBudgetNote ?? null,
+      paymentType: r.paymentType ?? null,
       approvedAmount: Number(r.approvedAmount || 0),
       status: r.status,
       statusLabel: PUBLIC_STATUS_LABELS[r.status] || r.status,
@@ -228,6 +231,7 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
         inspectionStatus: s.inspectionStatus || 'انجام نشده',
         proposedBudget: s.proposedBudget ?? null,
         proposedBudgetNote: s.proposedBudgetNote ?? null,
+        paymentType: s.paymentType ?? null,
         approvedAmount: Number(s.approvedAmount || 0),
         status: s.status,
         statusLabel: CUSTOM_FORM_STATUS_LABELS[s.status] || s.status,
@@ -252,10 +256,16 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
     const approvedItems = items.filter((i) => i.approvedAmount > 0);
     const awaitingCount = total - approvedItems.length;
     const totalApprovedSum = approvedItems.reduce((sum, i) => sum + i.approvedAmount, 0);
+    const proposedItems = items.filter(
+      (i) => typeof i.proposedBudget === 'number' && Number.isFinite(i.proposedBudget) && i.proposedBudget > 0
+    );
+    const totalProposedSum = proposedItems.reduce((sum, i) => sum + (i.proposedBudget || 0), 0);
     return {
       total,
       awaitingCount,
       approvedCount: approvedItems.length,
+      totalProposedSum,
+      proposedCount: proposedItems.length,
       totalApprovedSum,
     };
   }, [items]);
@@ -415,7 +425,7 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
           <span className="text-xs font-medium text-slate-500 block">کل پرونده‌های کارتابل</span>
           <span className="text-2xl font-black text-slate-900 mt-1 block">
@@ -434,10 +444,22 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
             {toPersianDigits(kpis.approvedCount)}
           </span>
         </div>
+        <div className="bg-indigo-50/70 p-4 rounded-2xl border border-indigo-200 shadow-sm">
+          <span className="text-xs font-semibold text-indigo-800 block">جمع مبالغ پیشنهادی</span>
+          <span className="text-base font-black text-indigo-950 mt-2 block truncate">
+            {formatToman(kpis.totalProposedSum)} تومان
+          </span>
+          <span className="text-[10px] text-indigo-700 mt-0.5 block">
+            از {toPersianDigits(kpis.proposedCount)} پرونده دارای پیشنهاد
+          </span>
+        </div>
         <div className="bg-teal-50/70 p-4 rounded-2xl border border-teal-200 shadow-sm">
           <span className="text-xs font-semibold text-teal-800 block">جمع مبالغ مصوب</span>
           <span className="text-base font-black text-teal-900 mt-2 block truncate">
             {formatToman(kpis.totalApprovedSum)} تومان
+          </span>
+          <span className="text-[10px] text-teal-700 mt-0.5 block">
+            از {toPersianDigits(kpis.approvedCount)} پرونده مصوب
           </span>
         </div>
       </div>
@@ -562,6 +584,11 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
                       ) : (
                         <span className="text-slate-400">ثبت نشده</span>
                       )}
+                      {item.paymentType && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                          نوع پرداخت: {item.paymentType}
+                        </span>
+                      )}
                       <BudgetNoteHoverCell
                         budget={item.proposedBudget}
                         note={item.proposedBudgetNote}
@@ -681,6 +708,11 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
                         ? `${formatToman(selectedItem.proposedBudget)} تومان`
                         : 'تعیین نشده'}
                     </span>
+                    {selectedItem.paymentType && (
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                        نوع پرداخت: {selectedItem.paymentType}
+                      </span>
+                    )}
                     {selectedItem.proposedBudgetNote && (
                       <p className="text-[11px] text-slate-600 mt-1 whitespace-pre-wrap">
                         {selectedItem.proposedBudgetNote}

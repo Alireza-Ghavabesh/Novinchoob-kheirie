@@ -23,6 +23,8 @@ export interface AppConfig {
   hideAdminLoginButton?: boolean;
   beneficiaryLoginConfig?: string;
   programFormConfig?: string;
+  showApprovedAmountInBeneficiaryPortal?: boolean;
+  showRejectionReasonInBeneficiaryPortal?: boolean;
 }
 
 export interface Category {
@@ -52,6 +54,7 @@ export interface BeneficiaryRequest {
   inspectionStatus?: string | null;
   proposedBudget?: number | null;
   proposedBudgetNote?: string | null;
+  paymentType?: 'موردی' | 'مستمری بگیر' | string | null;
   sentToManagement?: boolean;
   sentToManagementAt?: string | null;
   sentToManagementBy?: string | null;
@@ -377,6 +380,7 @@ export interface CustomFormSubmission {
   inspectionStatus?: string | null;
   proposedBudget?: number | null;
   proposedBudgetNote?: string | null;
+  paymentType?: 'موردی' | 'مستمری بگیر' | string | null;
   approvedAmount?: number;
   approvedDate?: string | null;
   approvedBy?: string | null;
