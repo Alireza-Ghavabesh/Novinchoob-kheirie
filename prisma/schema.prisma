@@ -86,8 +86,9 @@ model Program {
   startDate       String
   endDate         String
   status          String       @default("PENDING") // PENDING, APPROVED, NEEDS_REVISION, REJECTED
-  pipelineStage   Int          @default(1) // 1 to 4
-  progressPercent Int          @default(0)
+  pipelineStage       Int          @default(1) // active stage id
+  pipelineStages      String       @default("") // JSON array of { id, title, color }
+  progressPercent     Int          @default(0)
   approvedDate        String?
   approvedBy          String?
   customFields        String       @default("[]")
@@ -101,12 +102,28 @@ model Program {
 }
 
 model ProgramLog {
-  id        Int      @id @default(autoincrement())
-  programId Int
-  program   Program  @relation(fields: [programId], references: [id], onDelete: Cascade)
-  date      String
-  note      String
-  createdAt DateTime @default(now())
+  id              Int      @id @default(autoincrement())
+  programId       Int
+  program         Program  @relation(fields: [programId], references: [id], onDelete: Cascade)
+  seqNumber       Int      @default(1)
+  entryType       String   @default("WORK_REPORT") // WORK_REPORT, STAGE_CHANGE
+  date            String
+  time            String   @default("")
+  note            String
+  stageId         Int      @default(1)
+  stageTitle      String   @default("")
+  toStageId       Int?
+  toStageTitle    String?
+  progressPercent Int?
+  attachments     String   @default("[]")
+  authorId        String?
+  authorName      String   @default("")
+  authorRole      String   @default("")
+  reviewStatus    String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewNote      String?
+  reviewedBy      String?
+  reviewedAt      String?
+  createdAt       DateTime @default(now())
 }
 
 model User {

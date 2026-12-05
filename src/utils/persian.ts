@@ -149,3 +149,24 @@ export function getTodayShamsi(): { year: number; month: number; day: number; fo
     return { year: 1405, month: 8, day: 15, formatted: '1405/08/15' };
   }
 }
+
+export function getNowShamsiDateTime(): { date: string; time: string; formatted: string } {
+  const today = getTodayShamsi();
+  const d = new Date();
+  try {
+    const tParts = new Intl.DateTimeFormat('fa-IR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const h = toEnglishDigits(tParts.find((p) => p.type === 'hour')?.value || '00').padStart(2, '0');
+    const min = toEnglishDigits(tParts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
+    const time = `${h}:${min}`;
+    return { date: today.formatted, time, formatted: `${today.formatted} - ${time}` };
+  } catch {
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const time = `${hh}:${mm}`;
+    return { date: today.formatted, time, formatted: `${today.formatted} - ${time}` };
+  }
+}

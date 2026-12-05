@@ -149,6 +149,8 @@ export default function App() {
       Boolean(
         hasPermission(user, 'viewProg') ||
           hasPermission(user, 'createProg') ||
+          hasPermission(user, 'submitProgramReport') ||
+          hasPermission(user, 'reviewProgramReports') ||
           hasPermission(user, 'decideProg') ||
           hasPermission(user, 'viewProjectParticipants') ||
           hasPermission(user, 'manageProgramBuilder') ||

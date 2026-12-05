@@ -57,11 +57,34 @@ export interface BeneficiaryRequest {
   updatedAt: string;
 }
 
+export interface ProgramAttachment {
+  fileUrl: string;
+  fileName: string;
+  fileSize?: number;
+  mimeType?: string;
+}
+
 export interface ProgramLog {
   id: number;
   programId: number;
+  seqNumber?: number;
+  entryType?: 'WORK_REPORT' | 'STAGE_CHANGE' | string;
   date: string;
+  time?: string;
   note: string;
+  stageId?: number;
+  stageTitle?: string;
+  toStageId?: number | null;
+  toStageTitle?: string | null;
+  progressPercent?: number | null;
+  attachments?: string | ProgramAttachment[];
+  authorId?: string | null;
+  authorName?: string;
+  authorRole?: string;
+  reviewStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
+  reviewNote?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
   createdAt: string;
 }
 
@@ -77,7 +100,8 @@ export interface Program {
   startDate: string;
   endDate: string;
   status: 'PENDING' | 'APPROVED' | 'NEEDS_REVISION' | 'REJECTED';
-  pipelineStage: number; // 1: تدوین، 2: تصویب، 3: اجرا، 4: بهره‌برداری
+  pipelineStage: number; // active stage id
+  pipelineStages?: string | null; // JSON array of ProjectStageDef
   progressPercent: number; // 0 to 100
   approvedDate?: string | null;
   approvedBy?: string | null;
@@ -153,6 +177,8 @@ export interface UserPermissions {
   // طرح‌ها و برنامه‌ها
   viewProg?: boolean;
   createProg?: boolean;
+  submitProgramReport?: boolean;
+  reviewProgramReports?: boolean;
   decideProg?: boolean;
   viewProjectParticipants?: boolean;
   manageProjectNotifications?: boolean;

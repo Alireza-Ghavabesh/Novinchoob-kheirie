@@ -29,7 +29,12 @@ import {
   parseRegistrationFormIds,
   ProjectRuleEvent,
 } from './src/utils/projectConditions.ts';
-import { parseProgramFormSchema } from './src/utils/programFormConfig.ts';
+import {
+  DEFAULT_PROJECT_STAGES,
+  normalizeProjectStagesList,
+  parseProgramFormSchema,
+  parseProjectStages,
+} from './src/utils/programFormConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -180,6 +185,23 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'Program', column: 'loginPortalId', ddl: `ALTER TABLE "Program" ADD COLUMN "loginPortalId" TEXT` },
       { table: 'Program', column: 'registrationFormIds', ddl: `ALTER TABLE "Program" ADD COLUMN "registrationFormIds" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'Program', column: 'notificationRules', ddl: `ALTER TABLE "Program" ADD COLUMN "notificationRules" TEXT NOT NULL DEFAULT '[]'` },
+      { table: 'Program', column: 'pipelineStages', ddl: `ALTER TABLE "Program" ADD COLUMN "pipelineStages" TEXT NOT NULL DEFAULT ''` },
+      { table: 'ProgramLog', column: 'seqNumber', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "seqNumber" INTEGER NOT NULL DEFAULT 1` },
+      { table: 'ProgramLog', column: 'entryType', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "entryType" TEXT NOT NULL DEFAULT 'WORK_REPORT'` },
+      { table: 'ProgramLog', column: 'time', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "time" TEXT NOT NULL DEFAULT ''` },
+      { table: 'ProgramLog', column: 'stageId', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "stageId" INTEGER NOT NULL DEFAULT 1` },
+      { table: 'ProgramLog', column: 'stageTitle', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "stageTitle" TEXT NOT NULL DEFAULT ''` },
+      { table: 'ProgramLog', column: 'toStageId', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "toStageId" INTEGER` },
+      { table: 'ProgramLog', column: 'toStageTitle', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "toStageTitle" TEXT` },
+      { table: 'ProgramLog', column: 'progressPercent', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "progressPercent" INTEGER` },
+      { table: 'ProgramLog', column: 'attachments', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "attachments" TEXT NOT NULL DEFAULT '[]'` },
+      { table: 'ProgramLog', column: 'authorId', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "authorId" TEXT` },
+      { table: 'ProgramLog', column: 'authorName', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "authorName" TEXT NOT NULL DEFAULT ''` },
+      { table: 'ProgramLog', column: 'authorRole', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "authorRole" TEXT NOT NULL DEFAULT ''` },
+      { table: 'ProgramLog', column: 'reviewStatus', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "reviewStatus" TEXT NOT NULL DEFAULT 'PENDING'` },
+      { table: 'ProgramLog', column: 'reviewNote', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "reviewNote" TEXT` },
+      { table: 'ProgramLog', column: 'reviewedBy', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "reviewedBy" TEXT` },
+      { table: 'ProgramLog', column: 'reviewedAt', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "reviewedAt" TEXT` },
       { table: 'SmsConfig', column: 'loginOtpTemplate', ddl: `ALTER TABLE "SmsConfig" ADD COLUMN "loginOtpTemplate" TEXT NOT NULL DEFAULT ''` },
       { table: 'SmsConfig', column: 'loginOtpMessage', ddl: `ALTER TABLE "SmsConfig" ADD COLUMN "loginOtpMessage" TEXT NOT NULL DEFAULT ''` },
       { table: 'User', column: 'phone', ddl: `ALTER TABLE "User" ADD COLUMN "phone" TEXT` },
@@ -642,6 +664,10 @@ function userHasPerm(user: any, key: string): boolean {
       );
     case 'managePortals':
       return Boolean(perms.manageForms || perms.manageSettings || perms.createProg || perms.decideProg);
+    case 'submitProgramReport':
+      return Boolean(perms.createProg || perms.decideProg || perms.viewProg);
+    case 'reviewProgramReports':
+      return Boolean(perms.decideProg);
     case 'viewProjectParticipants':
       return Boolean(perms.viewProg || perms.createProg || perms.decideProg);
     case 'manageProjectNotifications':
@@ -2080,45 +2106,163 @@ app.delete('/api/requests/:id', requireAuth, requirePerm('deleteInbox'), async (
 });
 
 // 5. Programs & Projects
-app.get('/api/programs', requireAuth, requirePerm('viewProg', 'createProg', 'decideProg', 'viewFin'), async (_req, res) => {
+function toEnDigitsServer(str: string): string {
+  return String(str || '')
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+}
+
+function getNowTehranShamsi(): { date: string; time: string; formatted: string } {
+  const now = new Date();
   try {
-    const [programs, groupedCounts] = await Promise.all([
-      prisma.program.findMany({
-        include: {
-          logs: {
-            orderBy: { id: 'desc' },
-          },
-        },
-        orderBy: { id: 'desc' },
-      }),
-      prisma.customFormSubmission
-        .groupBy({
-          by: ['programId'],
-          where: { programId: { not: null } },
-          _count: { _all: true },
-        })
-        .catch(() => [] as Array<{ programId: number | null; _count: { _all: number } }>),
-    ]);
+    const dParts = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      timeZone: 'Asia/Tehran',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    }).formatToParts(now);
+    const y = toEnDigitsServer(dParts.find((p) => p.type === 'year')?.value || '1405');
+    const m = toEnDigitsServer(dParts.find((p) => p.type === 'month')?.value || '01').padStart(2, '0');
+    const d = toEnDigitsServer(dParts.find((p) => p.type === 'day')?.value || '01').padStart(2, '0');
 
-    const countMap = new Map<number, number>();
-    for (const g of groupedCounts) {
-      if (typeof g.programId === 'number') {
-        countMap.set(g.programId, g._count._all);
-      }
-    }
+    const tParts = new Intl.DateTimeFormat('fa-IR', {
+      timeZone: 'Asia/Tehran',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const hh = toEnDigitsServer(tParts.find((p) => p.type === 'hour')?.value || '00').padStart(2, '0');
+    const mm = toEnDigitsServer(tParts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
 
-    res.json(
-      programs.map((p) => ({
-        ...p,
-        participantsCount: countMap.get(p.id) || 0,
-      }))
-    );
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch programs', details: String(error) });
+    const date = `${y}/${m}/${d}`;
+    const time = `${hh}:${mm}`;
+    return { date, time, formatted: `${date} - ${time}` };
+  } catch {
+    const iso = now.toISOString();
+    const date = iso.slice(0, 10);
+    const time = iso.slice(11, 16);
+    return { date, time, formatted: `${date} - ${time}` };
   }
-});
+}
 
-app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req, res) => {
+function sanitizeProgramAttachments(raw: any): string {
+  let list: any[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+  const clean: Array<{ fileUrl: string; fileName: string; fileSize?: number; mimeType?: string }> = [];
+  for (const item of list.slice(0, 20)) {
+    const fileUrl = String(item?.fileUrl || item?.url || '').trim();
+    const isSafeUrl =
+      fileUrl.startsWith('/api/uploads/') ||
+      fileUrl.startsWith('https://') ||
+      fileUrl.startsWith('http://');
+    if (!isSafeUrl) continue;
+    const fileName = String(item?.fileName || item?.name || 'فایل پیوست').trim().slice(0, 200);
+    const fileSize =
+      typeof item?.fileSize === 'number' && Number.isFinite(item.fileSize) && item.fileSize >= 0
+        ? item.fileSize
+        : typeof item?.size === 'number' && Number.isFinite(item.size) && item.size >= 0
+        ? item.size
+        : undefined;
+    const mimeType = typeof item?.mimeType === 'string' ? item.mimeType.slice(0, 100) : undefined;
+    clean.push({ fileUrl, fileName, fileSize, mimeType });
+  }
+  return JSON.stringify(clean);
+}
+
+function hydrateProgramLogsChain(program: any) {
+  const stages = parseProjectStages(program?.pipelineStages, DEFAULT_PROJECT_STAGES);
+  const rawLogs = Array.isArray(program?.logs) ? [...program.logs] : [];
+  rawLogs.sort((a: any, b: any) => {
+    const seqDiff = (Number(a.seqNumber) || 0) - (Number(b.seqNumber) || 0);
+    if (seqDiff !== 0) return seqDiff;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+  // Ensure clean monotonic seqNumbers for legacy rows
+  const logs = rawLogs.map((l: any, idx: number) => {
+    const matchedStage = stages.find((s) => s.id === l.stageId);
+    return {
+      ...l,
+      seqNumber: idx === 0 && (Number(l.seqNumber) || 0) <= 1 ? 1 : Math.max(idx + 1, Number(l.seqNumber) || idx + 1),
+      stageTitle: l.stageTitle || matchedStage?.title || '',
+    };
+  });
+  return { ...program, logs };
+}
+
+async function fetchFullProgramWithCount(programId: number) {
+  const [program, participantsCount] = await Promise.all([
+    prisma.program.findUnique({
+      where: { id: programId },
+      include: { logs: { orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }] } },
+    }),
+    prisma.customFormSubmission.count({ where: { programId } }).catch(() => 0),
+  ]);
+  if (!program) return null;
+  return { ...hydrateProgramLogsChain(program), participantsCount };
+}
+
+app.get(
+  '/api/programs',
+  requireAuth,
+  requirePerm(
+    'viewProg',
+    'createProg',
+    'submitProgramReport',
+    'reviewProgramReports',
+    'decideProg',
+    'viewProjectParticipants',
+    'manageProgramBuilder',
+    'viewFin'
+  ),
+  async (_req, res) => {
+    try {
+      const [programs, groupedCounts] = await Promise.all([
+        prisma.program.findMany({
+          include: {
+            logs: {
+              orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }],
+            },
+          },
+          orderBy: { id: 'desc' },
+        }),
+        prisma.customFormSubmission
+          .groupBy({
+            by: ['programId'],
+            where: { programId: { not: null } },
+            _count: { _all: true },
+          })
+          .catch(() => [] as Array<{ programId: number | null; _count: { _all: number } }>),
+      ]);
+
+      const countMap = new Map<number, number>();
+      for (const g of groupedCounts) {
+        if (typeof g.programId === 'number') {
+          countMap.set(g.programId, g._count._all);
+        }
+      }
+
+      res.json(
+        programs.map((p) => ({
+          ...hydrateProgramLogsChain(p),
+          participantsCount: countMap.get(p.id) || 0,
+        }))
+      );
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to fetch programs', details: String(error) });
+    }
+  }
+);
+
+app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req: AuthenticatedRequest, res) => {
   try {
     const {
       title,
@@ -2134,11 +2278,24 @@ app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req, re
       loginPortalId,
       registrationFormIds,
       notificationRules,
+      pipelineStages,
+      pipelineStage,
     } = req.body;
 
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: 'عنوان طرح / پروژه الزامی است.' });
     }
+
+    const appCfg = await prisma.appConfig.findUnique({ where: { id: 1 } }).catch(() => null);
+    const defaultStages = parseProgramFormSchema(appCfg?.programFormConfig).defaultStages;
+    const normalizedStages = pipelineStages
+      ? parseProjectStages(pipelineStages, defaultStages)
+      : normalizeProjectStagesList(defaultStages, DEFAULT_PROJECT_STAGES);
+    const pipelineStagesStr = JSON.stringify(normalizedStages);
+
+    const requestedInitialStageId = parseInt(pipelineStage, 10);
+    const initialStage =
+      normalizedStages.find((s) => s.id === requestedInitialStageId) || normalizedStages[0];
 
     const customFieldsStr =
       typeof customFields === 'string'
@@ -2171,8 +2328,12 @@ app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req, re
     const cleanPortalId =
       typeof loginPortalId === 'string' && loginPortalId.trim() ? loginPortalId.trim() : null;
 
-    const runCreate = () =>
-      prisma.program.create({
+    const nowShamsi = getNowTehranShamsi();
+    const authorName = req.authUser?.name || req.authUser?.username || 'مدیر سیستم';
+    const authorRole = req.authUser?.role || '';
+
+    const runCreate = async () => {
+      const created = await prisma.program.create({
         data: {
           title: String(title).trim(),
           cat: typeof cat === 'string' ? cat.trim() : '',
@@ -2189,11 +2350,35 @@ app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req, re
           registrationFormIds: regFormsStr,
           notificationRules: notifRulesStr,
           status: 'PENDING',
-          pipelineStage: 1,
+          pipelineStage: initialStage.id,
+          pipelineStages: pipelineStagesStr,
           progressPercent: 0,
+          logs: {
+            create: {
+              seqNumber: 1,
+              entryType: 'STAGE_CHANGE',
+              date: nowShamsi.date,
+              time: nowShamsi.time,
+              note: `تعریف پروژه و ثبت اولیه در وضعیت «${initialStage.title}»`,
+              stageId: initialStage.id,
+              stageTitle: initialStage.title,
+              toStageId: initialStage.id,
+              toStageTitle: initialStage.title,
+              progressPercent: 0,
+              attachments: '[]',
+              authorId: req.authUser?.id || null,
+              authorName,
+              authorRole,
+              reviewStatus: 'APPROVED',
+              reviewedBy: authorName,
+              reviewedAt: nowShamsi.formatted,
+            },
+          },
         },
-        include: { logs: { orderBy: { id: 'desc' } } },
+        include: { logs: { orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }] } },
       });
+      return created;
+    };
 
     let program: any;
     try {
@@ -2207,171 +2392,434 @@ app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req, re
       }
     }
 
-    res.json({ ...program, participantsCount: 0 });
+    res.json({ ...hydrateProgramLogsChain(program), participantsCount: 0 });
   } catch (error) {
     res.status(500).json({ error: 'Failed to create program', details: String(error) });
   }
 });
 
-app.put('/api/programs/:id', requireAuth, requirePerm('decideProg', 'createProg', 'manageProjectNotifications'), async (req: AuthenticatedRequest, res) => {
-  try {
-    const id = parseInt(req.params.id);
-    if (Number.isNaN(id)) return res.status(400).json({ error: 'شناسه طرح نامعتبر است.' });
-    const {
-      status,
-      approvedBudget,
-      pipelineStage,
-      progressPercent,
-      approvedDate,
-      approvedBy,
-      title,
-      cat,
-      requestedBudget,
-      volunteers,
-      roles,
-      desc,
-      startDate,
-      endDate,
-      customFields,
-      fieldSchema,
-      loginPortalId,
-      registrationFormIds,
-      notificationRules,
-    } = req.body;
-
-    const touchesProgramDetails =
-      status !== undefined ||
-      approvedBudget !== undefined ||
-      pipelineStage !== undefined ||
-      progressPercent !== undefined ||
-      approvedDate !== undefined ||
-      approvedBy !== undefined ||
-      title !== undefined ||
-      cat !== undefined ||
-      requestedBudget !== undefined ||
-      volunteers !== undefined ||
-      roles !== undefined ||
-      desc !== undefined ||
-      startDate !== undefined ||
-      endDate !== undefined ||
-      customFields !== undefined ||
-      fieldSchema !== undefined ||
-      loginPortalId !== undefined ||
-      registrationFormIds !== undefined;
-
-    if (
-      touchesProgramDetails &&
-      !userHasPerm(req.authUser, 'createProg') &&
-      !userHasPerm(req.authUser, 'decideProg')
-    ) {
-      return res.status(403).json({ error: 'شما مجوز ویرایش مشخصات یا وضعیت طرح را ندارید.' });
-    }
-    if (
-      notificationRules !== undefined &&
-      !userHasPerm(req.authUser, 'manageProjectNotifications') &&
-      !userHasPerm(req.authUser, 'createProg') &&
-      !userHasPerm(req.authUser, 'decideProg')
-    ) {
-      return res.status(403).json({ error: 'شما مجوز تغییر قوانین اطلاع‌رسانی پروژه را ندارید.' });
-    }
-
-    const data: any = {};
-    if (status !== undefined) data.status = status;
-    if (approvedBudget !== undefined) data.approvedBudget = parseFloat(approvedBudget) || 0;
-    if (pipelineStage !== undefined) data.pipelineStage = parseInt(pipelineStage) || 1;
-    if (progressPercent !== undefined) data.progressPercent = parseInt(progressPercent) || 0;
-    if (approvedDate !== undefined) data.approvedDate = approvedDate;
-    if (approvedBy !== undefined) data.approvedBy = approvedBy;
-    if (title !== undefined && String(title).trim()) data.title = String(title).trim();
-    if (cat !== undefined) data.cat = typeof cat === 'string' ? cat.trim() : '';
-    if (requestedBudget !== undefined) data.requestedBudget = parseFloat(requestedBudget) || 0;
-    if (volunteers !== undefined) data.volunteers = parseInt(volunteers) || 0;
-    if (roles !== undefined) data.roles = roles;
-    if (desc !== undefined) data.desc = desc;
-    if (startDate !== undefined) data.startDate = startDate;
-    if (endDate !== undefined) data.endDate = endDate;
-    if (customFields !== undefined) {
-      data.customFields =
-        typeof customFields === 'string'
-          ? customFields
-          : Array.isArray(customFields)
-          ? JSON.stringify(customFields)
-          : '[]';
-    }
-    if (fieldSchema !== undefined) {
-      data.fieldSchema =
-        typeof fieldSchema === 'string'
-          ? fieldSchema
-          : fieldSchema && typeof fieldSchema === 'object'
-          ? JSON.stringify(fieldSchema)
-          : '';
-    }
-    if (loginPortalId !== undefined) {
-      data.loginPortalId =
-        typeof loginPortalId === 'string' && loginPortalId.trim() ? loginPortalId.trim() : null;
-    }
-    if (registrationFormIds !== undefined) {
-      data.registrationFormIds =
-        typeof registrationFormIds === 'string'
-          ? registrationFormIds
-          : Array.isArray(registrationFormIds)
-          ? JSON.stringify(registrationFormIds.map((x: any) => String(x)).filter(Boolean))
-          : '[]';
-    }
-    if (notificationRules !== undefined) {
-      data.notificationRules =
-        typeof notificationRules === 'string'
-          ? notificationRules
-          : Array.isArray(notificationRules)
-          ? JSON.stringify(notificationRules)
-          : '[]';
-    }
-
-    const runUpdate = () =>
-      prisma.program.update({
-        where: { id },
-        data,
-        include: { logs: { orderBy: { id: 'desc' } } },
-      });
-
-    let updated: any;
+app.put(
+  '/api/programs/:id',
+  requireAuth,
+  requirePerm('decideProg', 'createProg', 'reviewProgramReports', 'manageProjectNotifications'),
+  async (req: AuthenticatedRequest, res) => {
     try {
-      updated = await runUpdate();
-    } catch (err: any) {
-      if (err?.code === 'P2022' || /no such column/i.test(String(err))) {
-        await ensureDatabaseSchema();
-        updated = await runUpdate();
-      } else {
-        throw err;
-      }
-    }
-    const participantsCount = await prisma.customFormSubmission
-      .count({ where: { programId: id } })
-      .catch(() => 0);
-    res.json({ ...updated, participantsCount });
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to update program', details: String(error) });
-  }
-});
+      const id = parseInt(req.params.id);
+      if (Number.isNaN(id)) return res.status(400).json({ error: 'شناسه طرح نامعتبر است.' });
+      const {
+        status,
+        approvedBudget,
+        pipelineStage,
+        pipelineStages,
+        progressPercent,
+        approvedDate,
+        approvedBy,
+        title,
+        cat,
+        requestedBudget,
+        volunteers,
+        roles,
+        desc,
+        startDate,
+        endDate,
+        customFields,
+        fieldSchema,
+        loginPortalId,
+        registrationFormIds,
+        notificationRules,
+      } = req.body;
 
-app.post('/api/programs/:id/logs', requireAuth, requirePerm('viewProg', 'createProg', 'decideProg'), async (req, res) => {
+      const touchesDecisionFields =
+        status !== undefined ||
+        approvedBudget !== undefined ||
+        pipelineStage !== undefined ||
+        approvedDate !== undefined ||
+        approvedBy !== undefined;
+
+      const touchesProgramDetails =
+        progressPercent !== undefined ||
+        pipelineStages !== undefined ||
+        title !== undefined ||
+        cat !== undefined ||
+        requestedBudget !== undefined ||
+        volunteers !== undefined ||
+        roles !== undefined ||
+        desc !== undefined ||
+        startDate !== undefined ||
+        endDate !== undefined ||
+        customFields !== undefined ||
+        fieldSchema !== undefined ||
+        loginPortalId !== undefined ||
+        registrationFormIds !== undefined;
+
+      if (
+        touchesDecisionFields &&
+        !userHasPerm(req.authUser, 'reviewProgramReports') &&
+        !userHasPerm(req.authUser, 'decideProg')
+      ) {
+        return res
+          .status(403)
+          .json({ error: 'تغییر وضعیت/استیت پروژه و تصویب بودجه صرفاً توسط مدیر پروژه مجاز است.' });
+      }
+
+      if (
+        touchesProgramDetails &&
+        !userHasPerm(req.authUser, 'createProg') &&
+        !userHasPerm(req.authUser, 'reviewProgramReports') &&
+        !userHasPerm(req.authUser, 'decideProg')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ویرایش مشخصات یا مراحل طرح را ندارید.' });
+      }
+      if (
+        notificationRules !== undefined &&
+        !userHasPerm(req.authUser, 'manageProjectNotifications') &&
+        !userHasPerm(req.authUser, 'createProg') &&
+        !userHasPerm(req.authUser, 'decideProg')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز تغییر قوانین اطلاع‌رسانی پروژه را ندارید.' });
+      }
+
+      const data: any = {};
+      if (status !== undefined) data.status = status;
+      if (approvedBudget !== undefined) data.approvedBudget = parseFloat(approvedBudget) || 0;
+      if (pipelineStage !== undefined) data.pipelineStage = parseInt(pipelineStage) || 1;
+      if (pipelineStages !== undefined) {
+        const normalized = parseProjectStages(pipelineStages, DEFAULT_PROJECT_STAGES);
+        data.pipelineStages = JSON.stringify(normalized);
+      }
+      if (progressPercent !== undefined) {
+        data.progressPercent = Math.min(100, Math.max(0, parseInt(progressPercent) || 0));
+      }
+      if (approvedDate !== undefined) data.approvedDate = approvedDate;
+      if (approvedBy !== undefined) data.approvedBy = approvedBy;
+      if (title !== undefined && String(title).trim()) data.title = String(title).trim();
+      if (cat !== undefined) data.cat = typeof cat === 'string' ? cat.trim() : '';
+      if (requestedBudget !== undefined) data.requestedBudget = parseFloat(requestedBudget) || 0;
+      if (volunteers !== undefined) data.volunteers = parseInt(volunteers) || 0;
+      if (roles !== undefined) data.roles = roles;
+      if (desc !== undefined) data.desc = desc;
+      if (startDate !== undefined) data.startDate = startDate;
+      if (endDate !== undefined) data.endDate = endDate;
+      if (customFields !== undefined) {
+        data.customFields =
+          typeof customFields === 'string'
+            ? customFields
+            : Array.isArray(customFields)
+            ? JSON.stringify(customFields)
+            : '[]';
+      }
+      if (fieldSchema !== undefined) {
+        data.fieldSchema =
+          typeof fieldSchema === 'string'
+            ? fieldSchema
+            : fieldSchema && typeof fieldSchema === 'object'
+            ? JSON.stringify(fieldSchema)
+            : '';
+      }
+      if (loginPortalId !== undefined) {
+        data.loginPortalId =
+          typeof loginPortalId === 'string' && loginPortalId.trim() ? loginPortalId.trim() : null;
+      }
+      if (registrationFormIds !== undefined) {
+        data.registrationFormIds =
+          typeof registrationFormIds === 'string'
+            ? registrationFormIds
+            : Array.isArray(registrationFormIds)
+            ? JSON.stringify(registrationFormIds.map((x: any) => String(x)).filter(Boolean))
+            : '[]';
+      }
+      if (notificationRules !== undefined) {
+        data.notificationRules =
+          typeof notificationRules === 'string'
+            ? notificationRules
+            : Array.isArray(notificationRules)
+            ? JSON.stringify(notificationRules)
+            : '[]';
+      }
+
+      const runUpdate = () =>
+        prisma.program.update({
+          where: { id },
+          data,
+          include: { logs: { orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }] } },
+        });
+
+      let updated: any;
+      try {
+        updated = await runUpdate();
+      } catch (err: any) {
+        if (err?.code === 'P2022' || /no such column/i.test(String(err))) {
+          await ensureDatabaseSchema();
+          updated = await runUpdate();
+        } else {
+          throw err;
+        }
+      }
+      const participantsCount = await prisma.customFormSubmission
+        .count({ where: { programId: id } })
+        .catch(() => 0);
+      res.json({ ...hydrateProgramLogsChain(updated), participantsCount });
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to update program', details: String(error) });
+    }
+  }
+);
+
+async function handleSubmitProgramReport(req: AuthenticatedRequest, res: express.Response) {
   try {
     const programId = parseInt(req.params.id);
-    const { date, note } = req.body;
-    if (!note) return res.status(400).json({ error: 'شرح گزارش پیشرفت الزامی است.' });
+    if (Number.isNaN(programId)) {
+      return res.status(400).json({ error: 'شناسه پروژه نامعتبر است.' });
+    }
+    const { note, date, time, progressPercent, attachments, autoApprove } = req.body || {};
+    const cleanNote = String(note || '').trim();
+    if (!cleanNote) {
+      return res.status(400).json({ error: 'شرح گزارش روند پیشرفت پروژه الزامی است.' });
+    }
 
-    const log = await prisma.programLog.create({
+    const program = await prisma.program.findUnique({
+      where: { id: programId },
+      include: { logs: { orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }] } },
+    });
+    if (!program) {
+      return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+    }
+
+    const stages = parseProjectStages(program.pipelineStages, DEFAULT_PROJECT_STAGES);
+    const activeStage = stages.find((s) => s.id === program.pipelineStage) || stages[0];
+    const nowShamsi = getNowTehranShamsi();
+    const maxSeq = program.logs.reduce(
+      (max, l, idx) => Math.max(max, Number(l.seqNumber) || idx + 1),
+      0
+    );
+    const nextSeq = Math.max(program.logs.length, maxSeq) + 1;
+
+    const cleanAttachments = sanitizeProgramAttachments(attachments);
+    const parsedPct =
+      progressPercent !== undefined && progressPercent !== null && progressPercent !== ''
+        ? Math.min(100, Math.max(0, Math.round(Number(progressPercent))))
+        : null;
+
+    const isManager =
+      userHasPerm(req.authUser, 'reviewProgramReports') ||
+      userHasPerm(req.authUser, 'decideProg');
+    const shouldAutoApprove = isManager && autoApprove === true;
+
+    const authorName = req.authUser?.name || req.authUser?.username || 'کاربر سیستم';
+    const authorRole = req.authUser?.role || '';
+
+    const createdLog = await prisma.programLog.create({
       data: {
         programId,
-        date: date || new Date().toISOString().slice(0, 10),
-        note,
+        seqNumber: nextSeq,
+        entryType: 'WORK_REPORT',
+        date: typeof date === 'string' && date.trim() ? date.trim() : nowShamsi.date,
+        time: typeof time === 'string' && time.trim() ? time.trim() : nowShamsi.time,
+        note: cleanNote,
+        stageId: activeStage.id,
+        stageTitle: activeStage.title,
+        progressPercent: Number.isFinite(parsedPct as number) ? parsedPct : null,
+        attachments: cleanAttachments,
+        authorId: req.authUser?.id || null,
+        authorName,
+        authorRole,
+        reviewStatus: shouldAutoApprove ? 'APPROVED' : 'PENDING',
+        reviewedBy: shouldAutoApprove ? authorName : null,
+        reviewedAt: shouldAutoApprove ? nowShamsi.formatted : null,
       },
     });
-    res.json(log);
+
+    if (shouldAutoApprove && parsedPct !== null && Number.isFinite(parsedPct)) {
+      await prisma.program.update({
+        where: { id: programId },
+        data: { progressPercent: parsedPct },
+      });
+    }
+
+    const fullProgram = await fetchFullProgramWithCount(programId);
+    res.json({ ...createdLog, program: fullProgram });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to add log', details: String(error) });
+    res.status(500).json(formatServerError(error, 'خطا در ثبت گزارش روند پروژه'));
   }
-});
+}
+
+app.post(
+  '/api/programs/:id/logs',
+  requireAuth,
+  requirePerm('submitProgramReport', 'createProg', 'reviewProgramReports', 'decideProg'),
+  handleSubmitProgramReport
+);
+
+app.post(
+  '/api/programs/:id/reports',
+  requireAuth,
+  requirePerm('submitProgramReport', 'createProg', 'reviewProgramReports', 'decideProg'),
+  handleSubmitProgramReport
+);
+
+app.patch(
+  '/api/programs/:id/reports/:logId/review',
+  requireAuth,
+  requirePerm('reviewProgramReports', 'decideProg'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const programId = parseInt(req.params.id);
+      const logId = parseInt(req.params.logId);
+      if (Number.isNaN(programId) || Number.isNaN(logId)) {
+        return res.status(400).json({ error: 'شناسه پروژه یا گزارش نامعتبر است.' });
+      }
+
+      const { reviewStatus, reviewNote, progressPercent } = req.body || {};
+      if (reviewStatus !== 'APPROVED' && reviewStatus !== 'REJECTED') {
+        return res.status(400).json({ error: 'وضعیت بررسی باید APPROVED یا REJECTED باشد.' });
+      }
+
+      const existingLog = await prisma.programLog.findUnique({ where: { id: logId } });
+      if (!existingLog || existingLog.programId !== programId) {
+        return res.status(404).json({ error: 'گزارش مورد نظر در این پروژه یافت نشد.' });
+      }
+
+      const nowShamsi = getNowTehranShamsi();
+      const reviewerName = req.authUser?.name || req.authUser?.username || 'مدیر پروژه';
+
+      const updatedLog = await prisma.programLog.update({
+        where: { id: logId },
+        data: {
+          reviewStatus,
+          reviewNote:
+            typeof reviewNote === 'string' && reviewNote.trim() ? reviewNote.trim() : null,
+          reviewedBy: reviewerName,
+          reviewedAt: nowShamsi.formatted,
+        },
+      });
+
+      if (reviewStatus === 'APPROVED') {
+        const nextPct =
+          progressPercent !== undefined && progressPercent !== null && progressPercent !== ''
+            ? Math.min(100, Math.max(0, Math.round(Number(progressPercent))))
+            : existingLog.progressPercent;
+        if (typeof nextPct === 'number' && Number.isFinite(nextPct)) {
+          await prisma.program.update({
+            where: { id: programId },
+            data: { progressPercent: nextPct },
+          });
+        }
+      }
+
+      const fullProgram = await fetchFullProgramWithCount(programId);
+      res.json({ log: updatedLog, program: fullProgram });
+    } catch (error) {
+      res.status(500).json(formatServerError(error, 'خطا در ثبت نظر مدیر روی گزارش'));
+    }
+  }
+);
+
+app.post(
+  '/api/programs/:id/stage',
+  requireAuth,
+  requirePerm('reviewProgramReports', 'decideProg'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const programId = parseInt(req.params.id);
+      if (Number.isNaN(programId)) {
+        return res.status(400).json({ error: 'شناسه پروژه نامعتبر است.' });
+      }
+
+      const { stageId, note, approvedBudget, progressPercent, status } = req.body || {};
+      const parsedStageId = parseInt(stageId, 10);
+      if (Number.isNaN(parsedStageId)) {
+        return res.status(400).json({ error: 'شناسه استیت مقصد الزامی است.' });
+      }
+
+      const program = await prisma.program.findUnique({
+        where: { id: programId },
+        include: { logs: { orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }] } },
+      });
+      if (!program) {
+        return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+      }
+
+      const stages = parseProjectStages(program.pipelineStages, DEFAULT_PROJECT_STAGES);
+      const targetStage = stages.find((s) => s.id === parsedStageId);
+      if (!targetStage) {
+        return res.status(400).json({ error: 'استیت انتخاب‌شده در فهرست مراحل این پروژه وجود ندارد.' });
+      }
+      const prevStage = stages.find((s) => s.id === program.pipelineStage) || stages[0];
+      const targetIndex = stages.findIndex((s) => s.id === targetStage.id);
+
+      const nowShamsi = getNowTehranShamsi();
+      const managerName = req.authUser?.name || req.authUser?.username || 'مدیر پروژه';
+      const managerRole = req.authUser?.role || 'مدیر پروژه';
+
+      const maxSeq = program.logs.reduce(
+        (max, l, idx) => Math.max(max, Number(l.seqNumber) || idx + 1),
+        0
+      );
+      const nextSeq = Math.max(program.logs.length, maxSeq) + 1;
+
+      const updateData: any = {
+        pipelineStage: targetStage.id,
+      };
+      if (approvedBudget !== undefined && approvedBudget !== null && approvedBudget !== '') {
+        updateData.approvedBudget = Math.max(0, parseFloat(approvedBudget) || 0);
+      }
+      if (progressPercent !== undefined && progressPercent !== null && progressPercent !== '') {
+        updateData.progressPercent = Math.min(100, Math.max(0, Math.round(Number(progressPercent))));
+      }
+      if (typeof status === 'string' && status.trim()) {
+        updateData.status = status.trim();
+      } else if (targetIndex > 0 && program.status === 'PENDING') {
+        updateData.status = 'APPROVED';
+        if (!program.approvedDate) updateData.approvedDate = nowShamsi.date;
+        if (!program.approvedBy) updateData.approvedBy = managerName;
+      }
+
+      const defaultTransitionNote =
+        prevStage.id === targetStage.id
+          ? `تأیید و تثبیت وضعیت پروژه در استیت «${targetStage.title}» توسط مدیر`
+          : `انتقال وضعیت پروژه از «${prevStage.title}» به «${targetStage.title}» توسط مدیر`;
+      const finalNote =
+        typeof note === 'string' && note.trim() ? note.trim() : defaultTransitionNote;
+
+      await prisma.$transaction([
+        prisma.program.update({
+          where: { id: programId },
+          data: updateData,
+        }),
+        prisma.programLog.create({
+          data: {
+            programId,
+            seqNumber: nextSeq,
+            entryType: 'STAGE_CHANGE',
+            date: nowShamsi.date,
+            time: nowShamsi.time,
+            note: finalNote,
+            stageId: prevStage.id,
+            stageTitle: prevStage.title,
+            toStageId: targetStage.id,
+            toStageTitle: targetStage.title,
+            progressPercent:
+              updateData.progressPercent !== undefined
+                ? updateData.progressPercent
+                : program.progressPercent,
+            attachments: '[]',
+            authorId: req.authUser?.id || null,
+            authorName: managerName,
+            authorRole: managerRole,
+            reviewStatus: 'APPROVED',
+            reviewedBy: managerName,
+            reviewedAt: nowShamsi.formatted,
+          },
+        }),
+      ]);
+
+      const fullProgram = await fetchFullProgramWithCount(programId);
+      res.json(fullProgram);
+    } catch (error) {
+      res.status(500).json(formatServerError(error, 'خطا در تغییر استیت پروژه'));
+    }
+  }
+);
 
 app.delete('/api/programs/:id', requireAuth, requirePerm('decideProg'), async (req, res) => {
   try {
@@ -3231,6 +3679,71 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               footerIconDataUrl: lp.footerIconDataUrl ?? null,
             },
           });
+        }
+      }
+    }
+
+    if (Array.isArray(data.programs)) {
+      for (const p of data.programs) {
+        if (!p.title) continue;
+        const { id: oldProgId, logs: progLogs, createdAt, updatedAt, participantsCount, ...rest } = p;
+        const existing = typeof oldProgId === 'number'
+          ? await prisma.program.findUnique({ where: { id: oldProgId } })
+          : null;
+        if (!existing) {
+          const createdProg = await prisma.program.create({
+            data: {
+              ...(typeof oldProgId === 'number' ? { id: oldProgId } : {}),
+              title: rest.title,
+              cat: rest.cat ?? '',
+              requestedBudget: parseFloat(rest.requestedBudget) || 0,
+              approvedBudget: parseFloat(rest.approvedBudget) || 0,
+              volunteers: parseInt(rest.volunteers) || 0,
+              roles: rest.roles ?? '',
+              desc: rest.desc ?? '',
+              startDate: rest.startDate ?? '',
+              endDate: rest.endDate ?? '',
+              status: rest.status ?? 'PENDING',
+              pipelineStage: parseInt(rest.pipelineStage) || 1,
+              pipelineStages: rest.pipelineStages ?? '',
+              progressPercent: parseInt(rest.progressPercent) || 0,
+              approvedDate: rest.approvedDate ?? null,
+              approvedBy: rest.approvedBy ?? null,
+              customFields: rest.customFields ?? '[]',
+              fieldSchema: rest.fieldSchema ?? '',
+              loginPortalId: rest.loginPortalId ?? null,
+              registrationFormIds: rest.registrationFormIds ?? '[]',
+              notificationRules: rest.notificationRules ?? '[]',
+            },
+          });
+          if (Array.isArray(progLogs)) {
+            for (let idx = 0; idx < progLogs.length; idx++) {
+              const l = progLogs[idx];
+              await prisma.programLog.create({
+                data: {
+                  programId: createdProg.id,
+                  seqNumber: parseInt(l.seqNumber) || idx + 1,
+                  entryType: l.entryType ?? 'WORK_REPORT',
+                  date: l.date ?? '',
+                  time: l.time ?? '',
+                  note: l.note ?? '',
+                  stageId: parseInt(l.stageId) || 1,
+                  stageTitle: l.stageTitle ?? '',
+                  toStageId: l.toStageId ?? null,
+                  toStageTitle: l.toStageTitle ?? null,
+                  progressPercent: l.progressPercent ?? null,
+                  attachments: typeof l.attachments === 'string' ? l.attachments : JSON.stringify(l.attachments || []),
+                  authorId: l.authorId ?? null,
+                  authorName: l.authorName ?? '',
+                  authorRole: l.authorRole ?? '',
+                  reviewStatus: l.reviewStatus ?? 'APPROVED',
+                  reviewNote: l.reviewNote ?? null,
+                  reviewedBy: l.reviewedBy ?? null,
+                  reviewedAt: l.reviewedAt ?? null,
+                },
+              });
+            }
+          }
         }
       }
     }

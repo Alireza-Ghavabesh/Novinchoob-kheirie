@@ -24,8 +24,12 @@ import {
   parseSubmittedCustomFields,
 } from '../../utils/publicFormConfig';
 import {
+  DEFAULT_PROJECT_STAGES,
+  PROJECT_STAGE_COLORS,
+  ProjectStageDef,
   parseProgramFormSchema,
   parseProgramInstanceFieldSchema,
+  parseProjectStages,
 } from '../../utils/programFormConfig';
 import {
   Plus,
@@ -49,6 +53,7 @@ import {
   Copy,
   Check,
   ClipboardList,
+  Clock,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { hasPermission } from '../../utils/permissions';
@@ -62,6 +67,8 @@ import {
 import { FormFieldsEditor } from './FormFieldsEditor';
 import { ProgramFormBuilderSection } from './ProgramFormBuilderSection';
 import { ProjectParticipantsPanel } from './ProjectParticipantsPanel';
+import { ProjectStagesEditor } from './ProjectStagesEditor';
+import { ProjectWorkflowModal } from './ProjectWorkflowModal';
 import { parseRegistrationFormIds } from '../../utils/projectConditions';
 
 interface ProgramsTabProps {
@@ -82,13 +89,6 @@ interface ProgramsTabProps {
   onOpenPortalsTab?: () => void;
 }
 
-const PIPELINE_STAGES = [
-  { id: 1, title: '۱. تدوین و امکان‌سنجی', color: 'bg-slate-100 text-slate-700' },
-  { id: 2, title: '۲. تصویب و تأمین اعتبار', color: 'bg-blue-100 text-blue-800' },
-  { id: 3, title: '۳. اجرا و عملیات میدانی', color: 'bg-amber-100 text-amber-800' },
-  { id: 4, title: '۴. تکمیل و بهره‌برداری', color: 'bg-emerald-100 text-emerald-800' },
-];
-
 export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   programs,
   programCategories,
@@ -108,6 +108,10 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
 }) => {
   const canCreate = hasPermission(currentUser, 'createProg');
   const canDecide = hasPermission(currentUser, 'decideProg');
+  const canReviewReports =
+    hasPermission(currentUser, 'reviewProgramReports') || canDecide;
+  const canSubmitReport =
+    hasPermission(currentUser, 'submitProgramReport') || canCreate || canReviewReports;
   const canViewParticipants = hasPermission(currentUser, 'viewProjectParticipants');
   const canManageBuilder = hasPermission(currentUser, 'manageProgramBuilder');
 
@@ -115,6 +119,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     () => parseProgramFormSchema(config?.programFormConfig),
     [config?.programFormConfig]
   );
+  const schemaDefaultStages = programSchema.defaultStages || DEFAULT_PROJECT_STAGES;
 
   const [subTab, setSubTab] = useState<'list' | 'builder'>('list');
   const [internalParticipantsId, setInternalParticipantsId] = useState<number | null>(null);
@@ -128,7 +133,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   };
   const [copiedPortalProgId, setCopiedPortalProgId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [stageFilter, setStageFilter] = useState<number | 'ALL'>('ALL');
+  const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [catFilter, setCatFilter] = useState<string>('ALL');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -146,6 +151,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [endDate, setEndDate] = useState('');
   const [loginPortalId, setLoginPortalId] = useState('');
   const [registrationFormIds, setRegistrationFormIds] = useState<string[]>([]);
+  const [projectStages, setProjectStages] = useState<ProjectStageDef[]>(schemaDefaultStages);
+  const [initialStageId, setInitialStageId] = useState<number>(schemaDefaultStages[0]?.id || 1);
   const [hideBuiltinFields, setHideBuiltinFields] = useState(false);
   const [instanceCustomFields, setInstanceCustomFields] = useState<CustomFormField[]>([]);
   const [showInstanceFieldDesigner, setShowInstanceFieldDesigner] = useState(false);
@@ -158,13 +165,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [quickCatName, setQuickCatName] = useState('');
   const [addingQuickCat, setAddingQuickCat] = useState(false);
 
-  // Pipeline & Log Modal
+  // Chained Workflow & Timeline Modal
   const [selectedProg, setSelectedProg] = useState<Program | null>(null);
-  const [newStage, setNewStage] = useState<number>(1);
-  const [newProgress, setNewProgress] = useState<number>(0);
-  const [newApprovedBudget, setNewApprovedBudget] = useState<number>(0);
-  const [logNote, setLogNote] = useState('');
-  const [savingPipeline, setSavingPipeline] = useState(false);
 
   const activeModalCustomFields = useMemo(() => {
     const map = new Map<string, CustomFormField>();
@@ -179,8 +181,25 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     return Array.from(map.values());
   }, [hideBuiltinFields, programSchema.customFields, instanceCustomFields]);
 
+  const allFilterStageTitles = useMemo(() => {
+    const titles = new Set<string>();
+    for (const s of schemaDefaultStages) {
+      if (s.title) titles.add(s.title);
+    }
+    for (const p of programs) {
+      for (const s of parseProjectStages(p.pipelineStages, schemaDefaultStages)) {
+        if (s.title) titles.add(s.title);
+      }
+    }
+    return Array.from(titles);
+  }, [programs, schemaDefaultStages]);
+
   const filteredPrograms = programs.filter((p) => {
-    if (stageFilter !== 'ALL' && p.pipelineStage !== stageFilter) return false;
+    if (stageFilter !== 'ALL') {
+      const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
+      const activeStage = pStages.find((s) => s.id === p.pipelineStage) || pStages[0];
+      if ((activeStage?.title || '') !== stageFilter) return false;
+    }
     if (catFilter !== 'ALL' && (p.cat || '') !== catFilter) return false;
     if (searchTerm.trim()) {
       const q = searchTerm.trim().toLowerCase();
@@ -202,6 +221,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
 
   const openCreateModal = (customOnlyMode = false) => {
     const today = getTodayShamsi();
+    const initialStages = schemaDefaultStages.map((s) => ({ ...s }));
     setEditingProg(null);
     setTitle('');
     setCat(programCategories[0]?.name || '');
@@ -213,6 +233,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setEndDate('');
     setLoginPortalId('');
     setRegistrationFormIds([]);
+    setProjectStages(initialStages);
+    setInitialStageId(initialStages[0]?.id || 1);
     setHideBuiltinFields(customOnlyMode);
     setInstanceCustomFields([]);
     setShowInstanceFieldDesigner(customOnlyMode);
@@ -226,6 +248,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const openEditModal = (p: Program) => {
     const parsedInstance = parseProgramInstanceFieldSchema(p.fieldSchema);
     const submittedCustom = parseSubmittedCustomFields(p.customFields);
+    const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
 
     const mergedFieldsMap = new Map<string, CustomFormField>();
     if (!parsedInstance.hideBuiltinFields) {
@@ -249,6 +272,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setEndDate(p.endDate || '');
     setLoginPortalId(p.loginPortalId || '');
     setRegistrationFormIds(parseRegistrationFormIds(p.registrationFormIds));
+    setProjectStages(pStages);
+    setInitialStageId(p.pipelineStage || pStages[0]?.id || 1);
     setHideBuiltinFields(Boolean(parsedInstance.hideBuiltinFields));
     setInstanceCustomFields(JSON.parse(JSON.stringify(parsedInstance.fields || [])));
     setShowInstanceFieldDesigner(parsedInstance.fields.length > 0);
@@ -335,7 +360,18 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
             })
           : '';
 
-      const payload = {
+      const cleanStages = projectStages.filter((s) => s.title.trim());
+      if (cleanStages.length === 0) {
+        setModalError('لطفاً حداقل یک استیت معتبر برای پروژه تعریف کنید.');
+        setSubmitting(false);
+        return;
+      }
+
+      const validInitialStageId = cleanStages.some((s) => s.id === initialStageId)
+        ? initialStageId
+        : cleanStages[0].id;
+
+      const payload: any = {
         title: title.trim(),
         cat: selectedCat,
         requestedBudget: hideBuiltinFields || !b.showRequestedBudget ? 0 : requestedBudget,
@@ -348,12 +384,17 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
         fieldSchema: serializedFieldSchema,
         loginPortalId: loginPortalId || null,
         registrationFormIds,
+        pipelineStages: JSON.stringify(cleanStages),
       };
 
       if (editingProg) {
+        if (!cleanStages.some((s) => s.id === editingProg.pipelineStage)) {
+          payload.pipelineStage = cleanStages[0].id;
+        }
         await api.updateProgram(editingProg.id, payload);
         setStatusMsg(`پروژه «${payload.title}» با موفقیت ویرایش و ذخیره شد.`);
       } else {
+        payload.pipelineStage = validInitialStageId;
         await api.createProgram(payload);
         setStatusMsg(`پروژه «${payload.title}» با موفقیت ایجاد شد.`);
       }
@@ -371,42 +412,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
 
   const handleOpenPipelineModal = (p: Program) => {
     setSelectedProg(p);
-    setNewStage(p.pipelineStage || 1);
-    setNewProgress(p.progressPercent || 0);
-    setNewApprovedBudget(p.approvedBudget || p.requestedBudget || 0);
-    setLogNote('');
-  };
-
-  const handleSavePipeline = async () => {
-    if (!selectedProg) return;
-    setSavingPipeline(true);
-    setErrorMsg('');
-    try {
-      const today = getTodayShamsi();
-      await api.updateProgram(selectedProg.id, {
-        pipelineStage: newStage,
-        progressPercent: newProgress,
-        approvedBudget: newApprovedBudget,
-        status: newStage >= 2 ? 'APPROVED' : selectedProg.status,
-        approvedDate:
-          newStage >= 2 && !selectedProg.approvedDate ? today.formatted : selectedProg.approvedDate,
-        approvedBy:
-          newStage >= 2 && !selectedProg.approvedBy ? currentUser.name : selectedProg.approvedBy,
-      });
-
-      if (logNote.trim()) {
-        await api.addProgramLog(selectedProg.id, logNote.trim(), today.formatted);
-      }
-
-      setSelectedProg(null);
-      setStatusMsg('وضعیت پایپ‌لاین و گزارش پیشرفت پروژه با موفقیت ذخیره شد.');
-      setTimeout(() => setStatusMsg(''), 3500);
-      onRefresh();
-    } catch (err: any) {
-      setErrorMsg(err.message || 'خطا در ذخیره تغییرات پایپ‌لاین');
-    } finally {
-      setSavingPipeline(false);
-    }
   };
 
   const handleDelete = async (p: Program) => {
@@ -552,15 +557,13 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
 
               <select
                 value={stageFilter}
-                onChange={(e) =>
-                  setStageFilter(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
-                }
+                onChange={(e) => setStageFilter(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 outline-none bg-white"
               >
-                <option value="ALL">همه مراحل پایپ‌لاین</option>
-                {PIPELINE_STAGES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title}
+                <option value="ALL">همه وضعیت‌ها (استیت‌ها)</option>
+                {allFilterStageTitles.map((stTitle) => (
+                  <option key={stTitle} value={stTitle}>
+                    {stTitle}
                   </option>
                 ))}
               </select>
@@ -575,8 +578,21 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
               </div>
             ) : (
               filteredPrograms.map((p) => {
-                const currentStageObj =
-                  PIPELINE_STAGES.find((s) => s.id === p.pipelineStage) || PIPELINE_STAGES[0];
+                const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
+                const activeStageIdx = Math.max(
+                  0,
+                  pStages.findIndex((s) => s.id === p.pipelineStage)
+                );
+                const currentStageObj = pStages[activeStageIdx] || pStages[0];
+                const currentPalette =
+                  PROJECT_STAGE_COLORS[currentStageObj?.color || 'emerald'] ||
+                  PROJECT_STAGE_COLORS.emerald;
+                const pendingReviewCount = (p.logs || []).filter(
+                  (l) =>
+                    l.entryType !== 'STAGE_CHANGE' &&
+                    (l.reviewStatus || 'APPROVED') === 'PENDING'
+                ).length;
+
                 const customItems = parseSubmittedCustomFields(p.customFields);
                 const parsedInstance = parseProgramInstanceFieldSchema(p.fieldSchema);
                 const isCustomOnly = Boolean(parsedInstance.hideBuiltinFields);
@@ -588,9 +604,13 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                 return (
                   <div
                     key={p.id}
-                    className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4 hover:border-emerald-300 transition flex flex-col justify-between"
+                    className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4 hover:border-emerald-400 hover:shadow-md transition flex flex-col justify-between"
                   >
-                    <div className="space-y-4">
+                    <div
+                      onClick={() => handleOpenPipelineModal(p)}
+                      className="space-y-4 cursor-pointer"
+                      title="برای مشاهده وضعیت دقیق، زنجیره گزارشات و مستندات کلیک کنید"
+                    >
                       {/* Top Title & Category */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
@@ -606,10 +626,17 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                                 فیلدهای اختصاصی
                               </span>
                             )}
+                            {pendingReviewCount > 0 && (
+                              <span className="text-[10px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1 border border-amber-300">
+                                <Clock className="w-3 h-3" />
+                                {toPersianDigits(pendingReviewCount)} گزارش منتظر تایید
+                              </span>
+                            )}
                             {linkedPortal && (
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
                                   navigator.clipboard.writeText(
                                     `${window.location.origin}/p/${linkedPortal.slug}`
                                   );
@@ -633,15 +660,16 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                               </button>
                             )}
                           </div>
-                          <h3 className="text-base font-bold text-slate-900 leading-snug">
+                          <h3 className="text-base font-bold text-slate-900 leading-snug hover:text-emerald-800 transition">
                             {p.title}
                           </h3>
                         </div>
 
                         <span
-                          className={`text-xs font-bold px-3 py-1 rounded-full shrink-0 ${currentStageObj.color}`}
+                          className={`text-[11px] font-bold px-2.5 py-1 rounded-full border shrink-0 inline-flex items-center gap-1.5 ${currentPalette.badge}`}
                         >
-                          مرحله {toPersianDigits(p.pipelineStage)}
+                          <span className={`w-2 h-2 rounded-full ${currentPalette.dot}`} />
+                          <span>{currentStageObj?.title}</span>
                         </span>
                       </div>
 
@@ -652,12 +680,15 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                         </p>
                       )}
 
-                      {/* 4-Stage Visual Stepper */}
+                      {/* Dynamic Stages Visual Stepper */}
                       <div className="space-y-1.5 pt-1">
                         <div className="flex justify-between text-[11px] font-medium text-slate-500">
-                          <span>مرحله: {currentStageObj.title}</span>
+                          <span>
+                            استیت {toPersianDigits(activeStageIdx + 1)} از{' '}
+                            {toPersianDigits(pStages.length)}: {currentStageObj?.title}
+                          </span>
                           <span className="font-bold text-emerald-800">
-                            {toPersianDigits(p.progressPercent)}% پیشرفت فیزیکی
+                            {toPersianDigits(p.progressPercent)}٪ پیشرفت فیزیکی
                           </span>
                         </div>
 
@@ -668,22 +699,28 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                           />
                         </div>
 
-                        <div className="grid grid-cols-4 gap-1 pt-1 text-center text-[10px]">
-                          {PIPELINE_STAGES.map((s) => (
-                            <div
-                              key={s.id}
-                              className={`py-1 rounded font-medium ${
-                                p.pipelineStage >= s.id
-                                  ? 'bg-emerald-50 text-emerald-800 font-bold border border-emerald-200'
-                                  : 'bg-slate-50 text-slate-400'
-                              }`}
-                            >
-                              {s.id === 1 && 'امکان‌سنجی'}
-                              {s.id === 2 && 'تأمین بودجه'}
-                              {s.id === 3 && 'عملیات میدانی'}
-                              {s.id === 4 && 'بهره‌برداری'}
-                            </div>
-                          ))}
+                        <div className="flex flex-wrap gap-1 pt-1 text-center text-[10px]">
+                          {pStages.map((s, sIdx) => {
+                            const pal =
+                              PROJECT_STAGE_COLORS[s.color] || PROJECT_STAGE_COLORS.emerald;
+                            const isCurrent = s.id === currentStageObj?.id;
+                            const isDone = sIdx < activeStageIdx;
+                            return (
+                              <div
+                                key={s.id}
+                                className={`flex-1 min-w-[72px] py-1 px-1.5 rounded font-medium truncate ${
+                                  isCurrent
+                                    ? `${pal.badge} border font-black`
+                                    : isDone
+                                    ? `${pal.stepDone}`
+                                    : 'bg-slate-50 text-slate-400 border border-slate-100'
+                                }`}
+                                title={s.title}
+                              >
+                                {s.title}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -730,9 +767,9 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                           )}
 
                           <div>
-                            <span className="text-[11px] text-slate-500 block">گزارشات ثبت‌شده:</span>
+                            <span className="text-[11px] text-slate-500 block">زنجیره گزارشات:</span>
                             <span className="text-slate-700 font-semibold">
-                              {toPersianDigits(p.logs?.length || 0)} گزارش روزانه
+                              {toPersianDigits(p.logs?.length || 0)} رویداد و گزارش
                             </span>
                           </div>
                         </div>
@@ -762,6 +799,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                                     href={item.fileUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
+                                    onClick={(ev) => ev.stopPropagation()}
                                     className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-semibold"
                                   >
                                     <FileText className="w-3 h-3" />
@@ -825,12 +863,12 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                           className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs rounded-xl border border-emerald-200 transition cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5" />
-                          <span>پایپ‌لاین و گزارش</span>
+                          <span>روند و زنجیره گزارشات</span>
                         </button>
                       </div>
 
                       <div className="flex items-center gap-1">
-                        {(canCreate || canDecide) && (
+                        {(canCreate || canDecide || canReviewReports) && (
                           <button
                             type="button"
                             onClick={() => openEditModal(p)}
@@ -860,226 +898,23 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
         </>
       )}
 
-      {/* Pipeline & Log Modal */}
-      {selectedProg &&
-        createPortal(
-          <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
-            <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 max-h-[88vh] flex flex-col overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
-                <div>
-                  {selectedProg.cat && (
-                    <span className="text-xs text-emerald-700 font-semibold">{selectedProg.cat}</span>
-                  )}
-                  <h3 className="text-base sm:text-lg font-black text-slate-900">
-                    {selectedProg.title}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedProg(null)}
-                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-
-            {/* Custom Fields Details */}
-            {(() => {
-              const items = parseSubmittedCustomFields(selectedProg.customFields);
-              if (items.length === 0) return null;
-              return (
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
-                  <span className="text-xs font-bold text-slate-800 block">
-                    اطلاعات فیلدهای سفارشی پروژه:
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    {items.map((item, idx) => {
-                      const files = item.type === 'file' ? getSubmittedFiles(item) : [];
-                      return (
-                        <div
-                          key={`${item.id}-${idx}`}
-                          className={`bg-white p-2.5 rounded-xl border border-slate-200 ${
-                            item.type === 'textarea' || item.type === 'entity_list' || item.type === 'file'
-                              ? 'sm:col-span-2'
-                              : ''
-                          }`}
-                        >
-                          <span className="text-[11px] text-slate-500 block mb-0.5">
-                            {item.label}:
-                          </span>
-                          {item.type === 'file' && files.length > 0 ? (
-                            <div className="space-y-1.5 mt-1">
-                              {files.map((f, fIdx) => (
-                                <div
-                                  key={`${f.fileUrl}-${fIdx}`}
-                                  className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <FileText className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                    <span className="font-bold text-slate-800 truncate">
-                                      {f.fileName || 'فایل پیوست'}
-                                    </span>
-                                    {f.fileSize ? (
-                                      <span className="text-[10px] text-slate-400 shrink-0">
-                                        ({formatBytesCompact(f.fileSize)})
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <a
-                                    href={f.fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-bold shrink-0"
-                                  >
-                                    <span>مشاهده</span>
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </a>
-                                </div>
-                              ))}
-                            </div>
-                          ) : item.type === 'entity_list' && Array.isArray(item.items) ? (
-                            <div className="space-y-1">
-                              {item.items.map((r, rIdx) => (
-                                <p
-                                  key={rIdx}
-                                  className="text-slate-800 bg-slate-50 px-2 py-1 rounded-lg text-[11px]"
-                                >
-                                  {formatEntityRowSummary(r, rIdx)}
-                                </p>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="font-semibold text-slate-800 whitespace-pre-wrap">
-                              {item.value || '—'}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Stage Selector */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-800">
-                مرحله جاری در پایپ‌لاین:
-              </label>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {PIPELINE_STAGES.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setNewStage(s.id)}
-                    className={`p-2.5 rounded-xl text-right font-semibold border transition cursor-pointer ${
-                      newStage === s.id
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-900 shadow-sm'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {s.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Progress Percentage Slider */}
-            <div className="space-y-2">
-              <div className="flex justify-between text-xs font-bold text-slate-800">
-                <span>درصد پیشرفت فیزیکی پروژه:</span>
-                <span className="text-emerald-700 font-mono text-sm">
-                  {toPersianDigits(newProgress)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={newProgress}
-                onChange={(e) => setNewProgress(Number(e.target.value))}
-                className="w-full accent-emerald-600"
-              />
-            </div>
-
-            {/* Approved Budget Input */}
-            <div>
-              <label className="block text-xs font-bold text-slate-800 mb-1">
-                بودجه مصوب طرح (تومان)
-              </label>
-              <input
-                type="number"
-                step={1000000}
-                value={newApprovedBudget}
-                onChange={(e) => setNewApprovedBudget(Number(e.target.value) || 0)}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
-              />
-              <p className="text-[11px] text-emerald-700 font-medium mt-1">
-                معادل: {numberToPersianWords(newApprovedBudget)}
-              </p>
-            </div>
-
-            {/* Add Daily Progress Log */}
-            <div className="space-y-2 pt-2 border-t border-slate-100">
-              <label className="block text-xs font-bold text-slate-800">
-                ثبت گزارش پیشرفت جدید / رویداد روزانه:
-              </label>
-              <textarea
-                rows={2}
-                value={logNote}
-                onChange={(e) => setLogNote(e.target.value)}
-                placeholder="توضیح دهید امروز چه اقدامی صورت گرفت، مصالح تهیه شد یا کار میدانی انجام شد..."
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
-              />
-            </div>
-
-            {/* History of Previous Logs */}
-            {selectedProg.logs && selectedProg.logs.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <span className="text-xs font-bold text-slate-700 block">
-                  تاریخچه گزارشات ثبت‌شده:
-                </span>
-                <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
-                  {selectedProg.logs.map((l) => (
-                    <div
-                      key={l.id}
-                      className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1"
-                    >
-                      <div className="flex justify-between text-[11px] text-slate-500">
-                        <span className="font-mono">{l.date}</span>
-                      </div>
-                      <p className="text-slate-800">{l.note}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Buttons */}
-            <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setSelectedProg(null)}
-                className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
-              >
-                انصراف
-              </button>
-              <button
-                type="button"
-                disabled={savingPipeline}
-                onClick={handleSavePipeline}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow transition cursor-pointer disabled:opacity-50"
-              >
-                {savingPipeline ? 'در حال ذخیره...' : 'ذخیره تغییرات پایپ‌لاین'}
-              </button>
-              </div>
-            </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      {/* Chained Project Workflow & Timeline Modal */}
+      {selectedProg && (
+        <ProjectWorkflowModal
+          program={selectedProg}
+          defaultStages={schemaDefaultStages}
+          maxFileSizeMB={programSchema.maxFileSizeMB || 5}
+          currentUser={currentUser}
+          canSubmitReport={canSubmitReport}
+          canReviewReports={canReviewReports}
+          canEditStages={canCreate || canReviewReports}
+          onClose={() => setSelectedProg(null)}
+          onProgramUpdated={(updated) => {
+            setSelectedProg(updated);
+            onRefresh();
+          }}
+        />
+      )}
 
       {/* Create / Edit Program Modal */}
       {showProgramModal &&
@@ -1566,6 +1401,39 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                         })}
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+
+              {/* Custom Project Workflow Stages Editor */}
+              <div className="space-y-2">
+                <ProjectStagesEditor
+                  stages={projectStages}
+                  onChange={(next) => {
+                    setProjectStages(next);
+                    if (!next.some((s) => s.id === initialStageId) && next[0]) {
+                      setInitialStageId(next[0].id);
+                    }
+                  }}
+                  compact
+                />
+
+                {!editingProg && projectStages.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      استیت شروع اولیه پروژه:
+                    </span>
+                    <select
+                      value={initialStageId}
+                      onChange={(e) => setInitialStageId(Number(e.target.value))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      {projectStages.map((st, idx) => (
+                        <option key={st.id} value={st.id}>
+                          {toPersianDigits(idx + 1)}. {st.title || `مرحله ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </div>

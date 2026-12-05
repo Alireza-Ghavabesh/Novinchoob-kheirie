@@ -376,6 +376,57 @@ export const api = {
     });
     return parseJsonOrThrow<any>(res, 'خطا در ثبت گزارش پیشرفت');
   },
+  addProgramReport: async (
+    id: number,
+    payload: {
+      note: string;
+      date?: string;
+      time?: string;
+      progressPercent?: number | null;
+      attachments?: Array<{ fileUrl: string; fileName: string; fileSize?: number; mimeType?: string }>;
+      autoApprove?: boolean;
+    }
+  ): Promise<any> => {
+    const res = await authFetch(`/api/programs/${id}/reports`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseJsonOrThrow<any>(res, 'خطا در ثبت گزارش روند پیشرفت');
+  },
+  reviewProgramReport: async (
+    programId: number,
+    logId: number,
+    payload: {
+      reviewStatus: 'APPROVED' | 'REJECTED';
+      reviewNote?: string;
+      progressPercent?: number | null;
+    }
+  ): Promise<{ log: any; program: Program }> => {
+    const res = await authFetch(`/api/programs/${programId}/reports/${logId}/review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseJsonOrThrow<{ log: any; program: Program }>(res, 'خطا در ثبت نظر مدیر روی گزارش');
+  },
+  changeProgramStage: async (
+    programId: number,
+    payload: {
+      stageId: number;
+      note?: string;
+      approvedBudget?: number;
+      progressPercent?: number;
+      status?: string;
+    }
+  ): Promise<Program> => {
+    const res = await authFetch(`/api/programs/${programId}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseJsonOrThrow<Program>(res, 'خطا در تغییر استیت پروژه');
+  },
   deleteProgram: async (id: number): Promise<void> => {
     const res = await authFetch(`/api/programs/${id}`, { method: 'DELETE' });
     await parseJsonOrThrow(res, 'خطا در حذف طرح');

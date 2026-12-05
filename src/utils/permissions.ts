@@ -133,17 +133,27 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
     items: [
       {
         key: 'viewProg',
-        label: 'مشاهده طرح‌ها و ثبت گزارش پیشرفت',
-        description: 'مشاهده فهرست، پایپ‌لاین و ثبت گزارش پیشرفت مراحل طرح‌های خیریه',
+        label: 'مشاهده طرح‌ها و پروژه‌ها',
+        description: 'مشاهده فهرست، مشخصات و زنجیره گزارشات طرح‌های خیریه (فقط خواندنی)',
+      },
+      {
+        key: 'submitProgramReport',
+        label: 'ثبت گزارش روند و مستندات پروژه (مجری)',
+        description: 'ارسال گزارش کار پیشرفت همراه با پیوست مستندات و مدارک برای تایید مدیر پروژه',
+      },
+      {
+        key: 'reviewProgramReports',
+        label: 'تایید گزارشات و تغییر استیت‌های پروژه (مدیر)',
+        description: 'بررسی و تایید/رد گزارشات مجری و تغییر استیت پروژه در مراحل مختلف (امکان‌سنجی، تامین بودجه و...)',
       },
       {
         key: 'createProg',
-        label: 'ایجاد و ویرایش طرح یا پروژه',
-        description: 'تعریف طرح/پروژه جدید و ویرایش مشخصات و اتصال صفحه ورود و فرم ثبت‌نام',
+        label: 'ایجاد و ویرایش طرح، پروژه و استیت‌ها',
+        description: 'تعریف طرح/پروژه جدید، تعریف و ویرایش استیت‌های پروژه و اتصال صفحه ورود و فرم ثبت‌نام',
       },
       {
         key: 'decideProg',
-        label: 'تصویب، رد و حذف طرح‌ها',
+        label: 'تصویب نهایی، بودجه و حذف طرح‌ها',
         description: 'تعیین بودجه مصوب، تغییر وضعیت نهایی و حذف طرح‌ها',
       },
       {
@@ -307,6 +317,33 @@ export const ROLE_PRESETS: RolePreset[] = [
     },
   },
   {
+    id: 'project_executor',
+    label: 'مجری و گزارش‌دهنده پروژه',
+    roleTitle: 'مجری پروژه',
+    perms: {
+      ...EMPTY_PERMISSIONS,
+      viewProg: true,
+      submitProgramReport: true,
+      reviewProgramReports: false,
+      viewCalendar: true,
+    },
+  },
+  {
+    id: 'project_manager',
+    label: 'مدیر و ناظر پروژه (تایید گزارش و استیت)',
+    roleTitle: 'مدیر پروژه',
+    perms: {
+      ...EMPTY_PERMISSIONS,
+      viewProg: true,
+      createProg: true,
+      submitProgramReport: true,
+      reviewProgramReports: true,
+      decideProg: true,
+      viewProjectParticipants: true,
+      viewCalendar: true,
+    },
+  },
+  {
     id: 'finance_officer',
     label: 'مسئول مالی و طرح‌ها',
     roleTitle: 'مسئول مالی',
@@ -317,6 +354,8 @@ export const ROLE_PRESETS: RolePreset[] = [
       exportInbox: true,
       viewProg: true,
       createProg: true,
+      submitProgramReport: true,
+      reviewProgramReports: true,
       decideProg: true,
       viewProjectParticipants: true,
       viewFin: true,
@@ -346,6 +385,8 @@ export const ROLE_PRESETS: RolePreset[] = [
       managePortals: true,
       viewProg: true,
       createProg: true,
+      submitProgramReport: true,
+      reviewProgramReports: true,
       decideProg: true,
       viewProjectParticipants: true,
       manageProjectNotifications: true,
@@ -410,6 +451,10 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
       );
     case 'managePortals':
       return Boolean(p.manageForms || p.manageSettings || p.createProg || p.decideProg);
+    case 'submitProgramReport':
+      return Boolean(p.createProg || p.decideProg || p.viewProg);
+    case 'reviewProgramReports':
+      return Boolean(p.decideProg);
     case 'viewProjectParticipants':
       return Boolean(p.viewProg || p.createProg || p.decideProg);
     case 'manageProjectNotifications':

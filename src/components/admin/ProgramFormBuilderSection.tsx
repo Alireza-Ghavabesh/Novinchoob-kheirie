@@ -22,11 +22,13 @@ import { toPersianDigits } from '../../utils/persian';
 import { EntityDefinition } from '../../utils/publicFormConfig';
 import {
   DEFAULT_PROGRAM_FORM_SCHEMA,
+  DEFAULT_PROJECT_STAGES,
   ProgramBuiltinFieldsConfig,
   ProgramFormSchema,
   parseProgramFormSchema,
 } from '../../utils/programFormConfig';
 import { FormFieldsEditor } from './FormFieldsEditor';
+import { ProjectStagesEditor } from './ProjectStagesEditor';
 
 interface ProgramFormBuilderSectionProps {
   config: AppConfig | null;
@@ -265,6 +267,7 @@ export const ProgramFormBuilderSection: React.FC<ProgramFormBuilderSectionProps>
       ...DEFAULT_PROGRAM_FORM_SCHEMA,
       builtin: { ...DEFAULT_PROGRAM_FORM_SCHEMA.builtin },
       customFields: [],
+      defaultStages: DEFAULT_PROJECT_STAGES.map((s) => ({ ...s })),
     });
   };
 
@@ -664,6 +667,16 @@ export const ProgramFormBuilderSection: React.FC<ProgramFormBuilderSectionProps>
           emptyText="هنوز فیلد سفارشی عمومی برای پروژه‌ها تعریف نشده است. از بخش بالا می‌توانید فیلدهای متنی، عددی، تاریخ شمسی، مبلغ، سلکت‌باکس، آپلود فایل یا موجودیتی اضافه کنید."
         />
       </div>
+
+      {/* 5. Default Project Pipeline Stages */}
+      <ProjectStagesEditor
+        stages={schema.defaultStages || DEFAULT_PROJECT_STAGES}
+        onChange={(nextStages) =>
+          setSchema((prev) => ({ ...prev, defaultStages: nextStages }))
+        }
+        title="استیت‌ها و مراحل پیش‌فرض پروژه‌های جدید"
+        subtitle="این استیت‌ها هنگام ثبت پروژه جدید به‌عنوان وضعیت‌های پیش‌فرض بارگذاری می‌شوند (و برای هر پروژه نیز به صورت مجزا قابل تغییرند)."
+      />
 
       {/* Save Button */}
       <div className="flex items-center justify-between pt-2 border-t border-slate-100">

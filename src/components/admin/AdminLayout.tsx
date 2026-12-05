@@ -119,6 +119,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const canProg =
     hasPermission(currentUser, 'viewProg') ||
     hasPermission(currentUser, 'createProg') ||
+    hasPermission(currentUser, 'submitProgramReport') ||
+    hasPermission(currentUser, 'reviewProgramReports') ||
     hasPermission(currentUser, 'decideProg') ||
     hasPermission(currentUser, 'viewProjectParticipants') ||
     hasPermission(currentUser, 'manageProgramBuilder');
