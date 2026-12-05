@@ -16,6 +16,9 @@ import {
   UserCheck,
   Sparkles,
   LayoutTemplate,
+  PanelBottom,
+  Phone,
+  HeartHandshake,
 } from 'lucide-react';
 import { LoginPortal, StaffUser } from '../../types';
 import { api } from '../../services/api';
@@ -46,6 +49,7 @@ interface PortalDraft {
   bgDataUrl: string | null;
   showLogo: boolean;
   showSupportPhone: boolean;
+  supportPhone: string;
   isActive: boolean;
   headerBrandTitle: string;
   headerBrandSubtitle: string;
@@ -53,6 +57,13 @@ interface PortalDraft {
   headerIconType: 'default' | 'icon' | 'image';
   headerIconName: string;
   headerIconDataUrl: string | null;
+  footerBrandTitle: string;
+  footerBrandSubtitle: string;
+  footerLeftText1: string;
+  footerLeftText2: string;
+  footerIconType: 'default' | 'icon' | 'image';
+  footerIconName: string;
+  footerIconDataUrl: string | null;
 }
 
 const EMPTY_DRAFT: PortalDraft = {
@@ -68,7 +79,8 @@ const EMPTY_DRAFT: PortalDraft = {
   theme: 'emerald',
   bgDataUrl: null,
   showLogo: true,
-  showSupportPhone: true,
+  showSupportPhone: false,
+  supportPhone: '',
   isActive: true,
   headerBrandTitle: '',
   headerBrandSubtitle: '',
@@ -76,6 +88,13 @@ const EMPTY_DRAFT: PortalDraft = {
   headerIconType: 'default',
   headerIconName: 'HeartHandshake',
   headerIconDataUrl: null,
+  footerBrandTitle: '',
+  footerBrandSubtitle: '',
+  footerLeftText1: '',
+  footerLeftText2: '',
+  footerIconType: 'default',
+  footerIconName: 'HeartHandshake',
+  footerIconDataUrl: null,
 };
 
 function slugifyInput(raw: string): string {
@@ -100,6 +119,7 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const headerIconInputRef = useRef<HTMLInputElement | null>(null);
+  const footerIconInputRef = useRef<HTMLInputElement | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -126,7 +146,8 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
         : 'emerald') as LoginThemeConfig['id'],
       bgDataUrl: portal.bgDataUrl || null,
       showLogo: portal.showLogo !== false,
-      showSupportPhone: portal.showSupportPhone !== false,
+      showSupportPhone: Boolean(portal.showSupportPhone),
+      supportPhone: portal.supportPhone || '',
       isActive: portal.isActive !== false,
       headerBrandTitle: portal.headerBrandTitle || '',
       headerBrandSubtitle: portal.headerBrandSubtitle || '',
@@ -137,6 +158,16 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
           : 'default',
       headerIconName: portal.headerIconName || 'HeartHandshake',
       headerIconDataUrl: portal.headerIconDataUrl || null,
+      footerBrandTitle: portal.footerBrandTitle || '',
+      footerBrandSubtitle: portal.footerBrandSubtitle || '',
+      footerLeftText1: portal.footerLeftText1 || '',
+      footerLeftText2: portal.footerLeftText2 || '',
+      footerIconType:
+        portal.footerIconType === 'icon' || portal.footerIconType === 'image'
+          ? portal.footerIconType
+          : 'default',
+      footerIconName: portal.footerIconName || 'HeartHandshake',
+      footerIconDataUrl: portal.footerIconDataUrl || null,
     });
     setError('');
     setModalOpen(true);
@@ -169,6 +200,24 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
         ...prev,
         headerIconType: 'image',
         headerIconDataUrl: String(reader.result || ''),
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFooterIconUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('حجم تصویر آیکون فوتر نباید بیشتر از ۲ مگابایت باشد.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setDraft((prev) => ({
+        ...prev,
+        footerIconType: 'image',
+        footerIconDataUrl: String(reader.result || ''),
       }));
     };
     reader.readAsDataURL(file);
@@ -807,6 +856,210 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                     </div>
                   </div>
 
+                    {/* Dedicated Per-Portal Footer Branding & Icon (Bottom Bar) */}
+                  <div className="rounded-2xl border border-slate-300 bg-slate-50/70 p-4 space-y-3.5">
+                    <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+                      <PanelBottom className="w-4 h-4 text-slate-700 shrink-0" />
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-900">
+                          تنظیمات نوار پایین صفحه (فوتر اختصاصی همین صفحه ورود)
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          متن‌ها و آیکون فوتر پایین صفحه را فقط برای همین لینک اختصاصی تنظیم کنید.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          عنوان سمت راست فوتر
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.footerBrandTitle}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, footerBrandTitle: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: مطابق عنوان هدر / نام مؤسسه"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          زیرعنوان سمت راست فوتر (اختیاری)
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.footerBrandSubtitle}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, footerBrandSubtitle: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: سامانه جامع خدمات، نیازسنجی مردمی و پایش طرح‌ها"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          متن اول سمت چپ فوتر (اختیاری)
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.footerLeftText1}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, footerLeftText1: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: حفظ کرامت و رازداری هویت مددجویان"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          متن دوم سمت چپ فوتر (اختیاری)
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.footerLeftText2}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, footerLeftText2: e.target.value }))
+                          }
+                          placeholder="پیش‌فرض: پایش شفاف اعتبارات و پروژه‌ها"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Icon / Logo selector for Footer */}
+                    <div className="space-y-2.5 pt-1">
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        آیکون یا لوگوی کنار عنوان فوتر:
+                      </label>
+                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, footerIconType: 'default' }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl border font-bold transition cursor-pointer ${
+                            draft.footerIconType === 'default'
+                              ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          آیکون پیش‌فرض سامانه
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, footerIconType: 'icon' }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl border font-bold transition cursor-pointer ${
+                            draft.footerIconType === 'icon'
+                              ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          انتخاب آیکون دلخواه
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, footerIconType: 'image' }))
+                          }
+                          className={`py-2 px-2.5 rounded-xl border font-bold transition cursor-pointer ${
+                            draft.footerIconType === 'image'
+                              ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          آپلود تصویر اختصاصی
+                        </button>
+                      </div>
+
+                      {draft.footerIconType === 'icon' && (
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 pt-1">
+                          {PORTAL_ICON_OPTIONS.map(({ id, label, Icon }) => {
+                            const selected = draft.footerIconName === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() =>
+                                  setDraft((p) => ({
+                                    ...p,
+                                    footerIconType: 'icon',
+                                    footerIconName: id,
+                                  }))
+                                }
+                                className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition cursor-pointer ${
+                                  selected
+                                    ? 'bg-emerald-50 border-emerald-500 text-emerald-950 ring-1 ring-emerald-500'
+                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Icon
+                                  className={`w-4 h-4 shrink-0 ${
+                                    selected ? 'text-emerald-700' : 'text-slate-500'
+                                  }`}
+                                />
+                                <span className="truncate">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {draft.footerIconType === 'image' && (
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <input
+                            ref={footerIconInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleFooterIconUpload}
+                            className="hidden"
+                          />
+                          {draft.footerIconDataUrl && (
+                            <img
+                              src={draft.footerIconDataUrl}
+                              alt="آیکون فوتر"
+                              className="w-10 h-10 rounded-xl object-cover border border-slate-300 bg-white shadow-xs"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => footerIconInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                          >
+                            <ImageIcon className="w-4 h-4 text-slate-700" />
+                            <span>
+                              {draft.footerIconDataUrl
+                                ? 'تغییر تصویر آیکون فوتر'
+                                : 'انتخاب فایل آیکون / لوگو'}
+                            </span>
+                          </button>
+                          {draft.footerIconDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((p) => ({
+                                  ...p,
+                                  footerIconDataUrl: null,
+                                  footerIconType: 'default',
+                                }))
+                              }
+                              className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              حذف تصویر
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Theme & Background */}
                   <div className="space-y-2.5 pt-2 border-t border-slate-100">
                     <label className="block text-xs font-bold text-slate-700">تم رنگی صفحه</label>
@@ -856,36 +1109,58 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-5 pt-2 text-xs">
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={draft.showLogo}
-                        onChange={(e) => setDraft((p) => ({ ...p, showLogo: e.target.checked }))}
-                        className="rounded text-emerald-600"
-                      />
-                      <span className="font-semibold text-slate-700">نمایش لوگوی مؤسسه</span>
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={draft.showSupportPhone}
-                        onChange={(e) =>
-                          setDraft((p) => ({ ...p, showSupportPhone: e.target.checked }))
-                        }
-                        className="rounded text-emerald-600"
-                      />
-                      <span className="font-semibold text-slate-700">نمایش شماره تماس پشتیبانی</span>
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={draft.isActive}
-                        onChange={(e) => setDraft((p) => ({ ...p, isActive: e.target.checked }))}
-                        className="rounded text-emerald-600"
-                      />
-                      <span className="font-semibold text-slate-700">صفحه فعال باشد</span>
-                    </label>
+                  <div className="space-y-3 pt-2">
+                    <div className="flex flex-wrap gap-5 text-xs">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draft.showLogo}
+                          onChange={(e) => setDraft((p) => ({ ...p, showLogo: e.target.checked }))}
+                          className="rounded text-emerald-600"
+                        />
+                        <span className="font-semibold text-slate-700">نمایش لوگوی مؤسسه</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draft.showSupportPhone}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, showSupportPhone: e.target.checked }))
+                          }
+                          className="rounded text-emerald-600"
+                        />
+                        <span className="font-semibold text-slate-700">
+                          نمایش شماره تماس پشتیبانی (اختیاری)
+                        </span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draft.isActive}
+                          onChange={(e) => setDraft((p) => ({ ...p, isActive: e.target.checked }))}
+                          className="rounded text-emerald-600"
+                        />
+                        <span className="font-semibold text-slate-700">صفحه فعال باشد</span>
+                      </label>
+                    </div>
+
+                    {draft.showSupportPhone && (
+                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-700">
+                          شماره تماس قابل نمایش در این صفحه ورود (اختیاری)
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={draft.supportPhone}
+                          onChange={(e) =>
+                            setDraft((p) => ({ ...p, supportPhone: e.target.value }))
+                          }
+                          placeholder="مثلاً: 021-55667788 (خالی = شماره پیش‌فرض مؤسسه)"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono text-left focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -894,7 +1169,7 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                   <div className="sticky top-0 space-y-2">
                     <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                      پیش‌نمایش زنده نوار بالا و کارت ورود
+                      پیش‌نمایش زنده هدر، کارت ورود و فوتر
                     </span>
                     <div className="rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
                       {/* Mini Top Header Bar Preview */}
@@ -999,10 +1274,64 @@ export const PortalsTab: React.FC<PortalsTabProps> = ({
                           >
                             {draft.submitButtonText || 'ارسال کد تایید پیامکی'}
                           </div>
-                          {draft.footerText.trim() && (
-                            <p className="text-[10px] text-slate-400 pt-2 border-t border-slate-100">
-                              {draft.footerText.trim()}
-                            </p>
+                          {(draft.footerText.trim() || draft.showSupportPhone) && (
+                            <div className="pt-2 border-t border-slate-100 space-y-1">
+                              {draft.footerText.trim() && (
+                                <p className="text-[10px] text-slate-400">
+                                  {draft.footerText.trim()}
+                                </p>
+                              )}
+                              {draft.showSupportPhone && (
+                                <div className="inline-flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dir-ltr">
+                                  <Phone className="w-3 h-3 text-emerald-600" />
+                                  <span>{draft.supportPhone.trim() || '021-55667788'}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Mini Bottom Footer Bar Preview */}
+                      <div className="bg-slate-900 text-slate-400 px-3 py-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[9px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {draft.footerIconType === 'image' && draft.footerIconDataUrl ? (
+                            <img
+                              src={draft.footerIconDataUrl}
+                              alt="آیکون فوتر"
+                              className="w-4 h-4 rounded object-cover bg-white shrink-0"
+                            />
+                          ) : (
+                            <div className="w-4 h-4 rounded bg-emerald-600/30 text-emerald-400 flex items-center justify-center shrink-0">
+                              {draft.footerIconType === 'icon' ? (
+                                <PortalIcon name={draft.footerIconName} className="w-2.5 h-2.5" />
+                              ) : (
+                                <HeartHandshake className="w-2.5 h-2.5" />
+                              )}
+                            </div>
+                          )}
+                          <span className="text-slate-200 font-semibold truncate">
+                            {draft.footerBrandTitle.trim() ||
+                              draft.headerBrandTitle.trim() ||
+                              'مؤسسه خیریه حضرت ام‌البنین (س)'}
+                          </span>
+                          <span className="text-slate-600">|</span>
+                          <span className="text-[8px] text-slate-500 truncate">
+                            {draft.footerBrandSubtitle.trim() ||
+                              draft.headerBrandSubtitle.trim() ||
+                              'سامانه جامع خدمات، نیازسنجی مردمی و پایش طرح‌ها'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1 text-[8px] text-slate-400 shrink-0 max-w-[115px] truncate">
+                          {draft.footerLeftText1.trim() || draft.footerLeftText2.trim() ? (
+                            <span className="truncate">
+                              {[draft.footerLeftText1.trim(), draft.footerLeftText2.trim()]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </span>
+                          ) : (
+                            <span className="truncate">حفظ کرامت • پایش شفاف</span>
                           )}
                         </div>
                       </div>

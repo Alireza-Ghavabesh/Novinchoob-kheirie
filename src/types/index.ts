@@ -107,6 +107,7 @@ export interface LoginPortal {
   bgDataUrl?: string | null;
   showLogo: boolean;
   showSupportPhone: boolean;
+  supportPhone?: string;
   isActive: boolean;
   headerBrandTitle?: string;
   headerBrandSubtitle?: string;
@@ -114,6 +115,13 @@ export interface LoginPortal {
   headerIconType?: 'default' | 'icon' | 'image' | string;
   headerIconName?: string;
   headerIconDataUrl?: string | null;
+  footerBrandTitle?: string;
+  footerBrandSubtitle?: string;
+  footerLeftText1?: string;
+  footerLeftText2?: string;
+  footerIconType?: 'default' | 'icon' | 'image' | string;
+  footerIconName?: string;
+  footerIconDataUrl?: string | null;
   connectedPrograms?: Array<{ id: number; title: string; cat: string }>;
   createdAt?: string;
   updatedAt?: string;

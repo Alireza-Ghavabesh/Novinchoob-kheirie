@@ -91,6 +91,7 @@ export interface BeneficiaryLoginPageConfig {
   bgDataUrl: string | null;
   showLogo: boolean;
   showSupportPhone: boolean;
+  supportPhone: string;
 }
 
 export const DEFAULT_BENEFICIARY_LOGIN_CONFIG: BeneficiaryLoginPageConfig = {
@@ -106,6 +107,7 @@ export const DEFAULT_BENEFICIARY_LOGIN_CONFIG: BeneficiaryLoginPageConfig = {
   bgDataUrl: null,
   showLogo: true,
   showSupportPhone: false,
+  supportPhone: '',
 };
 
 export function parseBeneficiaryLoginConfig(raw?: string | null): BeneficiaryLoginPageConfig {
@@ -145,6 +147,7 @@ export function parseBeneficiaryLoginConfig(raw?: string | null): BeneficiaryLog
       bgDataUrl: typeof parsed?.bgDataUrl === 'string' && parsed.bgDataUrl ? parsed.bgDataUrl : null,
       showLogo: parsed?.showLogo !== false,
       showSupportPhone: Boolean(parsed?.showSupportPhone),
+      supportPhone: typeof parsed?.supportPhone === 'string' ? parsed.supportPhone.trim() : '',
     };
   } catch {
     return { ...DEFAULT_BENEFICIARY_LOGIN_CONFIG };

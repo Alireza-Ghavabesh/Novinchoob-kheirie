@@ -210,6 +210,14 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'LoginPortal', column: 'headerIconType', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerIconType" TEXT NOT NULL DEFAULT 'default'` },
       { table: 'LoginPortal', column: 'headerIconName', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerIconName" TEXT NOT NULL DEFAULT 'HeartHandshake'` },
       { table: 'LoginPortal', column: 'headerIconDataUrl', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "headerIconDataUrl" TEXT` },
+      { table: 'LoginPortal', column: 'supportPhone', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "supportPhone" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'footerBrandTitle', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerBrandTitle" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'footerBrandSubtitle', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerBrandSubtitle" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'footerLeftText1', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerLeftText1" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'footerLeftText2', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerLeftText2" TEXT NOT NULL DEFAULT ''` },
+      { table: 'LoginPortal', column: 'footerIconType', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerIconType" TEXT NOT NULL DEFAULT 'default'` },
+      { table: 'LoginPortal', column: 'footerIconName', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerIconName" TEXT NOT NULL DEFAULT 'HeartHandshake'` },
+      { table: 'LoginPortal', column: 'footerIconDataUrl', ddl: `ALTER TABLE "LoginPortal" ADD COLUMN "footerIconDataUrl" TEXT` },
     ];
 
     try {
@@ -266,8 +274,22 @@ async function ensureDatabaseSchema(): Promise<void> {
           "theme" TEXT NOT NULL DEFAULT 'emerald',
           "bgDataUrl" TEXT,
           "showLogo" BOOLEAN NOT NULL DEFAULT true,
-          "showSupportPhone" BOOLEAN NOT NULL DEFAULT true,
+          "showSupportPhone" BOOLEAN NOT NULL DEFAULT false,
+          "supportPhone" TEXT NOT NULL DEFAULT '',
           "isActive" BOOLEAN NOT NULL DEFAULT true,
+          "headerBrandTitle" TEXT NOT NULL DEFAULT '',
+          "headerBrandSubtitle" TEXT NOT NULL DEFAULT '',
+          "headerLeftBadgeText" TEXT NOT NULL DEFAULT '',
+          "headerIconType" TEXT NOT NULL DEFAULT 'default',
+          "headerIconName" TEXT NOT NULL DEFAULT 'HeartHandshake',
+          "headerIconDataUrl" TEXT,
+          "footerBrandTitle" TEXT NOT NULL DEFAULT '',
+          "footerBrandSubtitle" TEXT NOT NULL DEFAULT '',
+          "footerLeftText1" TEXT NOT NULL DEFAULT '',
+          "footerLeftText2" TEXT NOT NULL DEFAULT '',
+          "footerIconType" TEXT NOT NULL DEFAULT 'default',
+          "footerIconName" TEXT NOT NULL DEFAULT 'HeartHandshake',
+          "footerIconDataUrl" TEXT,
           "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
@@ -2476,10 +2498,16 @@ app.post(
           submitButtonText: String(body.submitButtonText || 'ارسال کد تایید پیامکی').trim() || 'ارسال کد تایید پیامکی',
           verifyButtonText: String(body.verifyButtonText || 'تایید کد و ورود').trim() || 'تایید کد و ورود',
           footerText: String(body.footerText || '').trim(),
-          theme: ['emerald', 'blue', 'amber', 'slate'].includes(String(body.theme)) ? String(body.theme) : 'emerald',
-          bgDataUrl: typeof body.bgDataUrl === 'string' && body.bgDataUrl.trim() ? body.bgDataUrl.trim() : null,
+          theme: ['emerald', 'teal', 'slate', 'amber', 'indigo'].includes(String(body.theme))
+            ? String(body.theme)
+            : 'emerald',
+          bgDataUrl:
+            typeof body.bgDataUrl === 'string' && body.bgDataUrl.trim().startsWith('data:image/')
+              ? body.bgDataUrl.trim()
+              : null,
           showLogo: body.showLogo !== false,
-          showSupportPhone: body.showSupportPhone !== false,
+          showSupportPhone: Boolean(body.showSupportPhone),
+          supportPhone: String(body.supportPhone || '').trim(),
           isActive: body.isActive !== false,
           headerBrandTitle: String(body.headerBrandTitle || '').trim(),
           headerBrandSubtitle: String(body.headerBrandSubtitle || '').trim(),
@@ -2489,8 +2517,22 @@ app.post(
             : 'default',
           headerIconName: String(body.headerIconName || 'HeartHandshake').trim() || 'HeartHandshake',
           headerIconDataUrl:
-            typeof body.headerIconDataUrl === 'string' && body.headerIconDataUrl.trim()
+            typeof body.headerIconDataUrl === 'string' &&
+            body.headerIconDataUrl.trim().startsWith('data:image/')
               ? body.headerIconDataUrl.trim()
+              : null,
+          footerBrandTitle: String(body.footerBrandTitle || '').trim(),
+          footerBrandSubtitle: String(body.footerBrandSubtitle || '').trim(),
+          footerLeftText1: String(body.footerLeftText1 || '').trim(),
+          footerLeftText2: String(body.footerLeftText2 || '').trim(),
+          footerIconType: ['default', 'icon', 'image'].includes(String(body.footerIconType))
+            ? String(body.footerIconType)
+            : 'default',
+          footerIconName: String(body.footerIconName || 'HeartHandshake').trim() || 'HeartHandshake',
+          footerIconDataUrl:
+            typeof body.footerIconDataUrl === 'string' &&
+            body.footerIconDataUrl.trim().startsWith('data:image/')
+              ? body.footerIconDataUrl.trim()
               : null,
         },
       });
@@ -2539,14 +2581,21 @@ app.put(
       if (body.submitButtonText !== undefined) data.submitButtonText = String(body.submitButtonText || 'ارسال کد تایید پیامکی').trim();
       if (body.verifyButtonText !== undefined) data.verifyButtonText = String(body.verifyButtonText || 'تایید کد و ورود').trim();
       if (body.footerText !== undefined) data.footerText = String(body.footerText || '').trim();
-      if (body.theme !== undefined && ['emerald', 'blue', 'amber', 'slate'].includes(String(body.theme))) {
+      if (
+        body.theme !== undefined &&
+        ['emerald', 'teal', 'slate', 'amber', 'indigo'].includes(String(body.theme))
+      ) {
         data.theme = String(body.theme);
       }
       if (body.bgDataUrl !== undefined) {
-        data.bgDataUrl = typeof body.bgDataUrl === 'string' && body.bgDataUrl.trim() ? body.bgDataUrl.trim() : null;
+        data.bgDataUrl =
+          typeof body.bgDataUrl === 'string' && body.bgDataUrl.trim().startsWith('data:image/')
+            ? body.bgDataUrl.trim()
+            : null;
       }
       if (body.showLogo !== undefined) data.showLogo = Boolean(body.showLogo);
       if (body.showSupportPhone !== undefined) data.showSupportPhone = Boolean(body.showSupportPhone);
+      if (body.supportPhone !== undefined) data.supportPhone = String(body.supportPhone || '').trim();
       if (body.isActive !== undefined) data.isActive = Boolean(body.isActive);
       if (body.headerBrandTitle !== undefined) {
         data.headerBrandTitle = String(body.headerBrandTitle || '').trim();
@@ -2569,8 +2618,38 @@ app.put(
       }
       if (body.headerIconDataUrl !== undefined) {
         data.headerIconDataUrl =
-          typeof body.headerIconDataUrl === 'string' && body.headerIconDataUrl.trim()
+          typeof body.headerIconDataUrl === 'string' &&
+          body.headerIconDataUrl.trim().startsWith('data:image/')
             ? body.headerIconDataUrl.trim()
+            : null;
+      }
+      if (body.footerBrandTitle !== undefined) {
+        data.footerBrandTitle = String(body.footerBrandTitle || '').trim();
+      }
+      if (body.footerBrandSubtitle !== undefined) {
+        data.footerBrandSubtitle = String(body.footerBrandSubtitle || '').trim();
+      }
+      if (body.footerLeftText1 !== undefined) {
+        data.footerLeftText1 = String(body.footerLeftText1 || '').trim();
+      }
+      if (body.footerLeftText2 !== undefined) {
+        data.footerLeftText2 = String(body.footerLeftText2 || '').trim();
+      }
+      if (
+        body.footerIconType !== undefined &&
+        ['default', 'icon', 'image'].includes(String(body.footerIconType))
+      ) {
+        data.footerIconType = String(body.footerIconType);
+      }
+      if (body.footerIconName !== undefined) {
+        data.footerIconName =
+          String(body.footerIconName || 'HeartHandshake').trim() || 'HeartHandshake';
+      }
+      if (body.footerIconDataUrl !== undefined) {
+        data.footerIconDataUrl =
+          typeof body.footerIconDataUrl === 'string' &&
+          body.footerIconDataUrl.trim().startsWith('data:image/')
+            ? body.footerIconDataUrl.trim()
             : null;
       }
 
@@ -3103,7 +3182,8 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               theme: lp.theme ?? 'emerald',
               bgDataUrl: lp.bgDataUrl ?? null,
               showLogo: lp.showLogo !== false,
-              showSupportPhone: lp.showSupportPhone !== false,
+              showSupportPhone: Boolean(lp.showSupportPhone),
+              supportPhone: lp.supportPhone ?? '',
               isActive: lp.isActive !== false,
               headerBrandTitle: lp.headerBrandTitle ?? '',
               headerBrandSubtitle: lp.headerBrandSubtitle ?? '',
@@ -3111,6 +3191,13 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               headerIconType: lp.headerIconType ?? 'default',
               headerIconName: lp.headerIconName ?? 'HeartHandshake',
               headerIconDataUrl: lp.headerIconDataUrl ?? null,
+              footerBrandTitle: lp.footerBrandTitle ?? '',
+              footerBrandSubtitle: lp.footerBrandSubtitle ?? '',
+              footerLeftText1: lp.footerLeftText1 ?? '',
+              footerLeftText2: lp.footerLeftText2 ?? '',
+              footerIconType: lp.footerIconType ?? 'default',
+              footerIconName: lp.footerIconName ?? 'HeartHandshake',
+              footerIconDataUrl: lp.footerIconDataUrl ?? null,
             },
             create: {
               id: lp.id || undefined,
@@ -3126,7 +3213,8 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               theme: lp.theme ?? 'emerald',
               bgDataUrl: lp.bgDataUrl ?? null,
               showLogo: lp.showLogo !== false,
-              showSupportPhone: lp.showSupportPhone !== false,
+              showSupportPhone: Boolean(lp.showSupportPhone),
+              supportPhone: lp.supportPhone ?? '',
               isActive: lp.isActive !== false,
               headerBrandTitle: lp.headerBrandTitle ?? '',
               headerBrandSubtitle: lp.headerBrandSubtitle ?? '',
@@ -3134,6 +3222,13 @@ app.post('/api/restore', requireAuth, requirePerm('manageSettings'), async (req,
               headerIconType: lp.headerIconType ?? 'default',
               headerIconName: lp.headerIconName ?? 'HeartHandshake',
               headerIconDataUrl: lp.headerIconDataUrl ?? null,
+              footerBrandTitle: lp.footerBrandTitle ?? '',
+              footerBrandSubtitle: lp.footerBrandSubtitle ?? '',
+              footerLeftText1: lp.footerLeftText1 ?? '',
+              footerLeftText2: lp.footerLeftText2 ?? '',
+              footerIconType: lp.footerIconType ?? 'default',
+              footerIconName: lp.footerIconName ?? 'HeartHandshake',
+              footerIconDataUrl: lp.footerIconDataUrl ?? null,
             },
           });
         }

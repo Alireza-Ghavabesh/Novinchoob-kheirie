@@ -876,7 +876,9 @@ export const BeneficiaryPortalView: React.FC<BeneficiaryPortalViewProps> = ({
             <div className="space-y-1">
               <span className="text-[11px] text-emerald-200 font-semibold block">
                 {portal
-                  ? `${portal.title} — ${config?.instName || 'مؤسسه خیریه'}`
+                  ? `${portal.title} — ${
+                      portal.headerBrandTitle?.trim() || config?.instName || 'مؤسسه خیریه'
+                    }`
                   : `پروفایل اختصاصی مددجو — ${config?.instName || 'مؤسسه خیریه'}`}
               </span>
               <h2 className="text-lg sm:text-2xl font-extrabold text-white">

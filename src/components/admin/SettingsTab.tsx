@@ -160,6 +160,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [benLoginShowSupportPhone, setBenLoginShowSupportPhone] = useState(
     initialBenCfg.showSupportPhone
   );
+  const [benLoginSupportPhone, setBenLoginSupportPhone] = useState(
+    initialBenCfg.supportPhone || ''
+  );
   const [savingBenLoginCfg, setSavingBenLoginCfg] = useState(false);
   const [benLoginCfgSuccess, setBenLoginCfgSuccess] = useState(false);
   const [benLoginCfgError, setBenLoginCfgError] = useState('');
@@ -178,6 +181,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setBenLoginBgDataUrl(parsed.bgDataUrl);
     setBenLoginShowLogo(parsed.showLogo);
     setBenLoginShowSupportPhone(parsed.showSupportPhone);
+    setBenLoginSupportPhone(parsed.supportPhone || '');
   }, [config?.beneficiaryLoginConfig]);
 
   const cleanSlugPreview = (raw: string, fallback: string) =>
@@ -344,6 +348,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         bgDataUrl: benLoginBgDataUrl,
         showLogo: benLoginShowLogo,
         showSupportPhone: benLoginShowSupportPhone,
+        supportPhone: benLoginSupportPhone.trim(),
       };
       const updated = await api.updateConfig({
         beneficiaryLoginConfig: JSON.stringify(payload),
@@ -371,6 +376,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setBenLoginBgDataUrl(DEFAULT_BENEFICIARY_LOGIN_CONFIG.bgDataUrl);
     setBenLoginShowLogo(DEFAULT_BENEFICIARY_LOGIN_CONFIG.showLogo);
     setBenLoginShowSupportPhone(DEFAULT_BENEFICIARY_LOGIN_CONFIG.showSupportPhone);
+    setBenLoginSupportPhone(DEFAULT_BENEFICIARY_LOGIN_CONFIG.supportPhone);
   };
 
   const handleResetLoginDefaults = () => {
@@ -1171,10 +1177,29 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className="rounded text-emerald-600 focus:ring-emerald-500"
                     />
                     <span className="font-medium text-slate-700">
-                      نمایش شماره تلفن پشتیبانی در پایین کارت
+                      نمایش شماره تلفن پشتیبانی در پایین کارت (اختیاری)
                     </span>
                   </label>
                 </div>
+
+                {benLoginShowSupportPhone && (
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/80 space-y-1.5">
+                    <label className="block font-semibold text-slate-700">
+                      شماره تماس قابل نمایش در صفحه ورود مددجو (اختیاری)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={benLoginSupportPhone}
+                      onChange={(e) => setBenLoginSupportPhone(e.target.value)}
+                      placeholder={phone || '021-55667788'}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-left"
+                    />
+                    <p className="text-[11px] text-slate-500">
+                      در صورت خالی گذاشتن این فیلد، شماره تماس اصلی مؤسسه ({phone || 'تنظیم‌نشده'}) نمایش داده می‌شود.
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex justify-end pt-2">
                   <button
@@ -1268,16 +1293,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                           </div>
                         </div>
 
-                        {(benLoginFooterText.trim() || (benLoginShowSupportPhone && phone)) && (
+                        {(benLoginFooterText.trim() ||
+                          (benLoginShowSupportPhone && (benLoginSupportPhone.trim() || phone))) && (
                           <div className="pt-2 border-t border-slate-100 space-y-0.5">
                             {benLoginFooterText.trim() && (
                               <div className="text-[9px] text-slate-400 truncate">
                                 {benLoginFooterText}
                               </div>
                             )}
-                            {benLoginShowSupportPhone && phone && (
+                            {benLoginShowSupportPhone && (benLoginSupportPhone.trim() || phone) && (
                               <div className="text-[10px] font-mono font-bold text-slate-600 dir-ltr">
-                                {phone}
+                                {benLoginSupportPhone.trim() || phone}
                               </div>
                             )}
                           </div>

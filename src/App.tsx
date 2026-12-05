@@ -19,6 +19,7 @@ import { EntityDefinition } from './utils/publicFormConfig';
 import { api, BENEFICIARY_TOKEN_KEY } from './services/api';
 import { hasPermission, canAccessForm } from './utils/permissions';
 import { HeartHandshake, AlertCircle } from 'lucide-react';
+import { PortalIcon } from './components/PortalIcon';
 
 const ACTIVE_VIEW_STORAGE_KEY = 'OM_CHARITY_ACTIVE_VIEW';
 
@@ -679,25 +680,66 @@ export default function App() {
       <footer className="bg-slate-900 text-slate-400 py-6 border-t border-slate-800 text-xs no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-right">
           <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-emerald-600/30 text-emerald-400 flex items-center justify-center">
-              <HeartHandshake className="w-4 h-4" />
-            </div>
+            {isDedicatedPortalPage &&
+            activePortal?.footerIconType === 'image' &&
+            activePortal?.footerIconDataUrl ? (
+              <img
+                src={activePortal.footerIconDataUrl}
+                alt={
+                  activePortal.footerBrandTitle?.trim() ||
+                  activePortal.headerBrandTitle?.trim() ||
+                  config?.instName ||
+                  'لوگو'
+                }
+                className="w-6 h-6 rounded-lg object-cover bg-white shrink-0"
+              />
+            ) : (
+              <div className="w-6 h-6 rounded-lg bg-emerald-600/30 text-emerald-400 flex items-center justify-center shrink-0">
+                {isDedicatedPortalPage && activePortal?.footerIconType === 'icon' ? (
+                  <PortalIcon name={activePortal.footerIconName} className="w-4 h-4" />
+                ) : (
+                  <HeartHandshake className="w-4 h-4" />
+                )}
+              </div>
+            )}
             <span className="text-slate-300 font-semibold">
-              {(isDedicatedPortalPage && activePortal?.headerBrandTitle?.trim()) ||
+              {(isDedicatedPortalPage &&
+                (activePortal?.footerBrandTitle?.trim() ||
+                  activePortal?.headerBrandTitle?.trim())) ||
                 config?.instName ||
                 'مؤسسه خیریه حضرت ام‌البنین (س)'}
             </span>
             <span className="text-slate-600">|</span>
             <span className="text-[11px] text-slate-500">
-              {(isDedicatedPortalPage && activePortal?.headerBrandSubtitle?.trim()) ||
+              {(isDedicatedPortalPage &&
+                (activePortal?.footerBrandSubtitle?.trim() ||
+                  activePortal?.headerBrandSubtitle?.trim())) ||
                 'سامانه جامع خدمات، نیازسنجی مردمی و پایش طرح‌ها'}
             </span>
           </div>
 
           <div className="flex items-center gap-3 text-[11px] text-slate-400">
-            <span>حفظ کرامت و رازداری هویت مددجویان</span>
-            <span className="text-slate-700">•</span>
-            <span>پایش شفاف اعتبارات و پروژه‌ها</span>
+            {isDedicatedPortalPage &&
+            activePortal &&
+            (activePortal.footerLeftText1?.trim() || activePortal.footerLeftText2?.trim()) ? (
+              <>
+                {activePortal.footerLeftText1?.trim() && (
+                  <span>{activePortal.footerLeftText1.trim()}</span>
+                )}
+                {activePortal.footerLeftText1?.trim() && activePortal.footerLeftText2?.trim() && (
+                  <span className="text-slate-700">•</span>
+                )}
+                {activePortal.footerLeftText2?.trim() && (
+                  <span>{activePortal.footerLeftText2.trim()}</span>
+                )}
+              </>
+            ) : (
+              <>
+                <span>حفظ کرامت و رازداری هویت مددجویان</span>
+                <span className="text-slate-700">•</span>
+                <span>پایش شفاف اعتبارات و پروژه‌ها</span>
+              </>
+            )}
           </div>
         </div>
       </footer>

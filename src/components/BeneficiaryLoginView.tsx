@@ -52,7 +52,8 @@ export const BeneficiaryLoginView: React.FC<BeneficiaryLoginViewProps> = ({
       theme: portal.theme || 'emerald',
       bgDataUrl: portal.bgDataUrl || null,
       showLogo: portal.showLogo !== false,
-      showSupportPhone: portal.showSupportPhone !== false,
+      showSupportPhone: Boolean(portal.showSupportPhone),
+      supportPhone: portal.supportPhone || '',
     };
   }, [portal, defaultCfg]);
 
@@ -66,6 +67,8 @@ export const BeneficiaryLoginView: React.FC<BeneficiaryLoginViewProps> = ({
     (portal
       ? `${instName} — ورود با شماره همراه و کد تایید پیامکی`
       : `${instName} — تکمیل و ویرایش فرم‌ها، بارگذاری مدارک و مشاهده پیغام کارشناسان`);
+  const displayedSupportPhone =
+    (pageCfg.supportPhone && pageCfg.supportPhone.trim()) || config?.phone || '';
   const hasBgImage = Boolean(pageCfg.bgDataUrl);
 
   const [phone, setPhone] = useState('');
@@ -437,17 +440,17 @@ export const BeneficiaryLoginView: React.FC<BeneficiaryLoginViewProps> = ({
             </form>
           )}
 
-          {(pageCfg.footerText.trim() || (pageCfg.showSupportPhone && config?.phone)) && (
+          {(pageCfg.footerText.trim() || (pageCfg.showSupportPhone && displayedSupportPhone)) && (
             <div className="pt-4 border-t border-slate-100 text-center space-y-1.5">
               {pageCfg.footerText.trim() && (
                 <p className="text-[11px] text-slate-500 leading-relaxed">
                   {pageCfg.footerText.trim()}
                 </p>
               )}
-              {pageCfg.showSupportPhone && config?.phone && (
+              {pageCfg.showSupportPhone && displayedSupportPhone && (
                 <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold text-slate-600 dir-ltr">
                   <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{config.phone}</span>
+                  <span>{displayedSupportPhone}</span>
                 </div>
               )}
             </div>
