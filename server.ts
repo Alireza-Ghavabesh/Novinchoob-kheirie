@@ -19,6 +19,7 @@ import {
   DEFAULT_INSPECTION_OPTIONS,
   FormSmsEventType,
   parseCustomFormSmsRules,
+  parseFormManagementAlertConfig,
   parseFormPrintConfig,
   parseInspectionOptionsList,
   parsePublicFormSchema,
@@ -211,16 +212,28 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'BeneficiaryRequest', column: 'inspectionStatus', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
       { table: 'BeneficiaryRequest', column: 'proposedBudget', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudget" REAL` },
       { table: 'BeneficiaryRequest', column: 'proposedBudgetNote', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "proposedBudgetNote" TEXT` },
+      { table: 'BeneficiaryRequest', column: 'sentToManagement', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "sentToManagement" BOOLEAN NOT NULL DEFAULT false` },
+      { table: 'BeneficiaryRequest', column: 'sentToManagementAt', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "sentToManagementAt" DATETIME` },
+      { table: 'BeneficiaryRequest', column: 'sentToManagementBy', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "sentToManagementBy" TEXT` },
+      { table: 'BeneficiaryRequest', column: 'managementNote', ddl: `ALTER TABLE "BeneficiaryRequest" ADD COLUMN "managementNote" TEXT` },
       { table: 'CustomForm', column: 'showInBeneficiaryPortal', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "showInBeneficiaryPortal" BOOLEAN NOT NULL DEFAULT false` },
       { table: 'CustomForm', column: 'maxFileSizeMB', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "maxFileSizeMB" INTEGER NOT NULL DEFAULT 5` },
       { table: 'CustomForm', column: 'inspectionOptions', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "inspectionOptions" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'CustomForm', column: 'smsRules', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "smsRules" TEXT NOT NULL DEFAULT '[]'` },
+      { table: 'CustomForm', column: 'managementAlertConfig', ddl: `ALTER TABLE "CustomForm" ADD COLUMN "managementAlertConfig" TEXT NOT NULL DEFAULT ''` },
       { table: 'CustomFormSubmission', column: 'beneficiaryId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "beneficiaryId" TEXT` },
       { table: 'CustomFormSubmission', column: 'portalId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "portalId" TEXT` },
       { table: 'CustomFormSubmission', column: 'programId', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "programId" INTEGER` },
       { table: 'CustomFormSubmission', column: 'inspectionStatus', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "inspectionStatus" TEXT NOT NULL DEFAULT 'انجام نشده'` },
       { table: 'CustomFormSubmission', column: 'proposedBudget', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudget" REAL` },
       { table: 'CustomFormSubmission', column: 'proposedBudgetNote', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "proposedBudgetNote" TEXT` },
+      { table: 'CustomFormSubmission', column: 'approvedAmount', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "approvedAmount" REAL NOT NULL DEFAULT 0` },
+      { table: 'CustomFormSubmission', column: 'approvedDate', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "approvedDate" TEXT` },
+      { table: 'CustomFormSubmission', column: 'approvedBy', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "approvedBy" TEXT` },
+      { table: 'CustomFormSubmission', column: 'sentToManagement', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "sentToManagement" BOOLEAN NOT NULL DEFAULT false` },
+      { table: 'CustomFormSubmission', column: 'sentToManagementAt', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "sentToManagementAt" DATETIME` },
+      { table: 'CustomFormSubmission', column: 'sentToManagementBy', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "sentToManagementBy" TEXT` },
+      { table: 'CustomFormSubmission', column: 'managementNote', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "managementNote" TEXT` },
       { table: 'CustomFormSubmission', column: 'expertMessage', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessage" TEXT` },
       { table: 'CustomFormSubmission', column: 'expertMessageAt', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessageAt" DATETIME` },
       { table: 'CustomFormSubmission', column: 'expertMessageBy', ddl: `ALTER TABLE "CustomFormSubmission" ADD COLUMN "expertMessageBy" TEXT` },
@@ -630,6 +643,9 @@ function userHasPerm(user: any, key: string): boolean {
   if (key === 'manageSmsTemplates') {
     return perms.manageSmsTemplates === true;
   }
+  if (key === 'viewManagementCartable') {
+    return perms.viewManagementCartable === true;
+  }
 
   if (typeof perms[key] === 'boolean') {
     return Boolean(perms[key]);
@@ -643,6 +659,9 @@ function userHasPerm(user: any, key: string): boolean {
     case 'editInspectionStatus':
     case 'editProposedBudget':
     case 'deleteInbox':
+    case 'sendToManagementCartable':
+    case 'approveManagementCartable':
+    case 'sendManagementAlert':
       return Boolean(perms.decideInbox);
     case 'sendBeneficiaryBell':
     case 'sendBeneficiarySms':
@@ -1982,10 +2001,20 @@ app.post('/api/requests', async (req, res) => {
 app.put(
   '/api/requests/:id',
   requireAuth,
-  requirePerm('decideInbox', 'editInspectionStatus', 'editProposedBudget'),
+  requirePerm(
+    'decideInbox',
+    'editInspectionStatus',
+    'editProposedBudget',
+    'approveManagementCartable',
+    'sendToManagementCartable',
+    'viewManagementCartable'
+  ),
   async (req: AuthenticatedRequest, res) => {
     try {
-      if (!userCanAccessForm(req.authUser, 'PUBLIC')) {
+      const canAccessViaCartable =
+        userHasPerm(req.authUser, 'approveManagementCartable') ||
+        userHasPerm(req.authUser, 'viewManagementCartable');
+      if (!userCanAccessForm(req.authUser, 'PUBLIC') && !canAccessViaCartable) {
         return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست فرم درخواست عمومی را ندارید.' });
       }
       const id = parseInt(req.params.id);
@@ -1998,6 +2027,8 @@ app.put(
         inspectionStatus,
         proposedBudget,
         proposedBudgetNote,
+        sentToManagement,
+        managementNote,
         name,
         phone,
         cat,
@@ -2009,12 +2040,7 @@ app.put(
         guardian,
       } = req.body;
 
-      const touchesDecisionFields =
-        status !== undefined ||
-        approvedAmount !== undefined ||
-        note !== undefined ||
-        approvedDate !== undefined ||
-        approvedBy !== undefined ||
+      const touchesCoreDecisionFields =
         name !== undefined ||
         phone !== undefined ||
         cat !== undefined ||
@@ -2025,8 +2051,22 @@ app.put(
         housing !== undefined ||
         guardian !== undefined;
 
-      if (touchesDecisionFields && !userHasPerm(req.authUser, 'decideInbox')) {
-        return res.status(403).json({ error: 'شما مجوز تغییر وضعیت یا تصویب نهایی پرونده را ندارید.' });
+      const touchesApprovalFields =
+        status !== undefined ||
+        approvedAmount !== undefined ||
+        note !== undefined ||
+        approvedDate !== undefined ||
+        approvedBy !== undefined;
+
+      if (touchesCoreDecisionFields && !userHasPerm(req.authUser, 'decideInbox')) {
+        return res.status(403).json({ error: 'شما مجوز ویرایش مشخصات یا وضعیت اصلی پرونده را ندارید.' });
+      }
+      if (
+        touchesApprovalFields &&
+        !userHasPerm(req.authUser, 'decideInbox') &&
+        !userHasPerm(req.authUser, 'approveManagementCartable')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز تغییر وضعیت یا تصویب مبلغ پرونده را ندارید.' });
       }
       if (
         inspectionStatus !== undefined &&
@@ -2042,10 +2082,31 @@ app.put(
       ) {
         return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی و توضیحات آن را ندارید.' });
       }
+      if (
+        (sentToManagement !== undefined || managementNote !== undefined) &&
+        !userHasPerm(req.authUser, 'sendToManagementCartable') &&
+        !userHasPerm(req.authUser, 'viewManagementCartable') &&
+        !userHasPerm(req.authUser, 'approveManagementCartable') &&
+        !userHasPerm(req.authUser, 'decideInbox')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ارسال یا ویرایش یادداشت کارتابل مدیریت را ندارید.' });
+      }
 
     const data: any = {};
     if (status !== undefined) data.status = status;
-    if (approvedAmount !== undefined) data.approvedAmount = parseFloat(approvedAmount) || 0;
+    if (approvedAmount !== undefined) {
+      const parsedApproved = Number(approvedAmount);
+      if (!Number.isFinite(parsedApproved) || parsedApproved < 0) {
+        return res.status(400).json({ error: 'مبلغ مصوب نامعتبر است.' });
+      }
+      data.approvedAmount = parsedApproved;
+      if (approvedDate === undefined && parsedApproved > 0) {
+        data.approvedDate = getNowTehranShamsi().date;
+      }
+      if (approvedBy === undefined && parsedApproved > 0) {
+        data.approvedBy = req.authUser?.name || req.authUser?.username || 'مدیریت';
+      }
+    }
     if (note !== undefined) data.note = note;
     if (approvedDate !== undefined) data.approvedDate = approvedDate;
     if (approvedBy !== undefined) data.approvedBy = approvedBy;
@@ -2066,6 +2127,21 @@ app.put(
     if (proposedBudgetNote !== undefined) {
       data.proposedBudgetNote =
         proposedBudgetNote === null ? null : String(proposedBudgetNote).trim().slice(0, 4000) || null;
+    }
+    if (sentToManagement !== undefined) {
+      const isSent = Boolean(sentToManagement);
+      data.sentToManagement = isSent;
+      if (isSent) {
+        data.sentToManagementAt = new Date();
+        data.sentToManagementBy = req.authUser?.name || req.authUser?.username || 'کارشناس';
+      } else {
+        data.sentToManagementAt = null;
+        data.sentToManagementBy = null;
+      }
+    }
+    if (managementNote !== undefined) {
+      data.managementNote =
+        managementNote === null ? null : String(managementNote).trim().slice(0, 2000) || null;
     }
     if (name) data.name = name;
     if (phone) data.phone = phone;
@@ -4436,6 +4512,7 @@ function formatCustomFormRecord(form: any) {
       form.printConfig,
       form.title ? `حواله رسمی و برگ مشخصات ${form.title}` : 'حواله رسمی و برگ مشخصات پرونده'
     ),
+    managementAlertConfig: parseFormManagementAlertConfig(form.managementAlertConfig, form.title || ''),
     submissionsCount: form._count?.submissions ?? undefined,
     createdAt: form.createdAt,
     updatedAt: form.updatedAt,
@@ -4454,6 +4531,16 @@ function formatCustomFormSubmissionRecord(sub: any) {
         ? sub.proposedBudget
         : null,
     proposedBudgetNote: sub.proposedBudgetNote ?? null,
+    approvedAmount:
+      typeof sub.approvedAmount === 'number' && Number.isFinite(sub.approvedAmount)
+        ? sub.approvedAmount
+        : 0,
+    approvedDate: sub.approvedDate ?? null,
+    approvedBy: sub.approvedBy ?? null,
+    sentToManagement: Boolean(sub.sentToManagement),
+    sentToManagementAt: sub.sentToManagementAt ?? null,
+    sentToManagementBy: sub.sentToManagementBy ?? null,
+    managementNote: sub.managementNote ?? null,
     data: safeJsonParseArray(sub.data),
     beneficiary: sub.beneficiary
       ? {
@@ -4864,6 +4951,7 @@ app.post('/api/forms', requireAuth, requirePerm('manageForms'), async (req, res)
       smsRules,
       fields,
       printConfig,
+      managementAlertConfig,
     } = req.body;
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: 'عنوان فرم الزامی است.' });
@@ -4887,6 +4975,10 @@ app.post('/api/forms', requireAuth, requirePerm('manageForms'), async (req, res)
       printConfig,
       `حواله رسمی و برگ مشخصات ${cleanTitle}`
     );
+    const normalizedManagementAlertConfig = parseFormManagementAlertConfig(
+      managementAlertConfig,
+      cleanTitle
+    );
 
     const created = await prisma.customForm.create({
       data: {
@@ -4905,6 +4997,7 @@ app.post('/api/forms', requireAuth, requirePerm('manageForms'), async (req, res)
         smsRules: JSON.stringify(normalizeFormSmsRules(smsRules)),
         fields: JSON.stringify(Array.isArray(fields) ? fields : []),
         printConfig: JSON.stringify(normalizedPrintConfig),
+        managementAlertConfig: JSON.stringify(normalizedManagementAlertConfig),
       },
       include: { _count: { select: { submissions: true } } },
     });
@@ -4933,6 +5026,7 @@ app.put('/api/forms/:id', requireAuth, requirePerm('manageForms'), async (req, r
       smsRules,
       fields,
       printConfig,
+      managementAlertConfig,
     } = req.body;
 
     const data: any = {};
@@ -4965,6 +5059,11 @@ app.put('/api/forms/:id', requireAuth, requirePerm('manageForms'), async (req, r
           printConfig,
           data.title ? `حواله رسمی و برگ مشخصات ${data.title}` : 'حواله رسمی و برگ مشخصات پرونده'
         )
+      );
+    }
+    if (managementAlertConfig !== undefined) {
+      data.managementAlertConfig = JSON.stringify(
+        parseFormManagementAlertConfig(managementAlertConfig, data.title || '')
       );
     }
 
@@ -5564,6 +5663,9 @@ app.patch(
     'decideInbox',
     'editInspectionStatus',
     'editProposedBudget',
+    'approveManagementCartable',
+    'sendToManagementCartable',
+    'viewManagementCartable',
     'viewInbox',
     'viewForms',
     'viewProjectParticipants',
@@ -5582,6 +5684,11 @@ app.patch(
         inspectionStatus,
         proposedBudget,
         proposedBudgetNote,
+        approvedAmount,
+        approvedDate,
+        approvedBy,
+        sentToManagement,
+        managementNote,
         expertMessage,
         sendSms,
         sendInApp,
@@ -5604,7 +5711,11 @@ app.patch(
           userHasPerm(req.authUser, 'createProg') ||
           userHasPerm(req.authUser, 'decideProg'));
 
-      if (!userCanAccessForm(req.authUser, existing.formId) && !hasProjectAccess) {
+      const hasCartableAccess =
+        userHasPerm(req.authUser, 'viewManagementCartable') ||
+        userHasPerm(req.authUser, 'approveManagementCartable');
+
+      if (!userCanAccessForm(req.authUser, existing.formId) && !hasProjectAccess && !hasCartableAccess) {
         return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست این فرم را ندارید.' });
       }
 
@@ -5614,8 +5725,17 @@ app.patch(
         (existing.programId != null &&
           (userHasPerm(req.authUser, 'createProg') || userHasPerm(req.authUser, 'decideProg')));
 
-      if ((status !== undefined || note !== undefined) && !canDecideForm) {
+      const canApproveAmount =
+        canDecideForm || userHasPerm(req.authUser, 'approveManagementCartable');
+
+      if ((status !== undefined || note !== undefined) && !canDecideForm && !userHasPerm(req.authUser, 'approveManagementCartable')) {
         return res.status(403).json({ error: 'شما مجوز تغییر وضعیت یا یادداشت این پرونده را ندارید.' });
+      }
+      if (
+        (approvedAmount !== undefined || approvedDate !== undefined || approvedBy !== undefined) &&
+        !canApproveAmount
+      ) {
+        return res.status(403).json({ error: 'شما مجوز تصویب و تعیین مبلغ مصوب را ندارید.' });
       }
       if (
         inspectionStatus !== undefined &&
@@ -5630,6 +5750,14 @@ app.patch(
         !canDecideForm
       ) {
         return res.status(403).json({ error: 'شما مجوز ثبت یا ویرایش بودجه پیشنهادی و توضیحات آن را ندارید.' });
+      }
+      if (
+        (sentToManagement !== undefined || managementNote !== undefined) &&
+        !userHasPerm(req.authUser, 'sendToManagementCartable') &&
+        !userHasPerm(req.authUser, 'viewManagementCartable') &&
+        !canApproveAmount
+      ) {
+        return res.status(403).json({ error: 'شما مجوز ارسال به کارتابل مدیریت را ندارید.' });
       }
       if (sendInApp === true && !userHasPerm(req.authUser, 'sendBeneficiaryBell')) {
         return res.status(403).json({ error: 'شما مجوز ارسال اعلان در زنگوله پروفایل مددجو را ندارید.' });
@@ -5686,6 +5814,36 @@ app.patch(
       if (proposedBudgetNote !== undefined) {
         data.proposedBudgetNote =
           proposedBudgetNote === null ? null : String(proposedBudgetNote).trim().slice(0, 4000) || null;
+      }
+      if (approvedAmount !== undefined) {
+        const parsedApproved = Number(approvedAmount);
+        if (!Number.isFinite(parsedApproved) || parsedApproved < 0) {
+          return res.status(400).json({ error: 'مبلغ مصوب نامعتبر است.' });
+        }
+        data.approvedAmount = parsedApproved;
+        if (approvedDate === undefined && parsedApproved > 0) {
+          data.approvedDate = getNowTehranShamsi().date;
+        }
+        if (approvedBy === undefined && parsedApproved > 0) {
+          data.approvedBy = senderName;
+        }
+      }
+      if (approvedDate !== undefined) data.approvedDate = approvedDate;
+      if (approvedBy !== undefined) data.approvedBy = approvedBy;
+      if (sentToManagement !== undefined) {
+        const isSent = Boolean(sentToManagement);
+        data.sentToManagement = isSent;
+        if (isSent) {
+          data.sentToManagementAt = new Date();
+          data.sentToManagementBy = senderName;
+        } else {
+          data.sentToManagementAt = null;
+          data.sentToManagementBy = null;
+        }
+      }
+      if (managementNote !== undefined) {
+        data.managementNote =
+          managementNote === null ? null : String(managementNote).trim().slice(0, 2000) || null;
       }
       if (expertMessage !== undefined) {
         const cleanMsg = String(expertMessage || '').trim();
@@ -5810,6 +5968,485 @@ app.delete(
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ error: 'خطا در حذف پاسخ فرم', details: String(error) });
+    }
+  }
+);
+
+// --- Management Cartable & Per-Form Management Alert Endpoints ---
+app.get(
+  '/api/staff/push-targets',
+  requireAuth,
+  requirePerm('manageForms', 'manageSettings', 'manageUsers'),
+  async (_req, res) => {
+    try {
+      const [users, subs] = await Promise.all([
+        prisma.user.findMany({
+          where: { isActive: true },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            username: true,
+            name: true,
+            role: true,
+            isActive: true,
+          },
+        }),
+        prisma.pushSubscription.findMany({
+          where: { beneficiaryId: null, username: { not: null } },
+          select: { username: true },
+        }),
+      ]);
+      const countByUsername = new Map<string, number>();
+      for (const s of subs) {
+        if (!s.username) continue;
+        countByUsername.set(s.username, (countByUsername.get(s.username) || 0) + 1);
+      }
+      res.json(
+        users.map((u) => ({
+          id: u.id,
+          username: u.username,
+          name: u.name,
+          role: u.role,
+          isActive: u.isActive,
+          pushDeviceCount: countByUsername.get(u.username) || 0,
+        }))
+      );
+    } catch (error) {
+      res.status(500).json({ error: 'خطا در دریافت لیست کاربران جهت اعلان پوش', details: String(error) });
+    }
+  }
+);
+
+app.get(
+  '/api/management-cartable',
+  requireAuth,
+  requirePerm('viewManagementCartable', 'approveManagementCartable'),
+  async (_req, res) => {
+    try {
+      const [requests, submissions] = await Promise.all([
+        prisma.beneficiaryRequest.findMany({
+          where: { sentToManagement: true },
+          orderBy: [{ sentToManagementAt: 'desc' }, { id: 'desc' }],
+        }),
+        prisma.customFormSubmission.findMany({
+          where: { sentToManagement: true },
+          include: { form: true, beneficiary: true },
+          orderBy: [{ sentToManagementAt: 'desc' }, { id: 'desc' }],
+        }),
+      ]);
+
+      const shapedSubmissions = submissions.map((s) => {
+        const formatted = formatCustomFormSubmissionRecord(s);
+        return {
+          ...formatted,
+          formMeta: s.form
+            ? {
+                id: s.form.id,
+                title: s.form.title,
+                fields: safeJsonParseArray(s.form.fields),
+                printConfig: parseFormPrintConfig(
+                  s.form.printConfig,
+                  `حواله رسمی و برگ مشخصات ${s.form.title}`
+                ),
+                inspectionOptions: parseInspectionOptionsList(s.form.inspectionOptions),
+              }
+            : undefined,
+        };
+      });
+
+      res.json({ requests, submissions: shapedSubmissions });
+    } catch (error) {
+      res.status(500).json({ error: 'خطا در دریافت اطلاعات کارتابل مدیریت', details: String(error) });
+    }
+  }
+);
+
+app.post(
+  '/api/management-cartable/send',
+  requireAuth,
+  requirePerm(
+    'sendToManagementCartable',
+    'viewManagementCartable',
+    'approveManagementCartable',
+    'decideInbox'
+  ),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const targetType = req.body?.targetType === 'SUBMISSION' ? 'SUBMISSION' : 'REQUEST';
+      const id = Number(req.body?.id);
+      const sent = req.body?.sent !== false;
+      const managementNoteRaw = req.body?.managementNote;
+      if (!id || Number.isNaN(id)) {
+        return res.status(400).json({ error: 'شناسه پرونده معتبر نیست.' });
+      }
+      const senderName = req.authUser?.name || req.authUser?.username || 'کارشناس';
+      const noteValue =
+        managementNoteRaw === undefined
+          ? undefined
+          : managementNoteRaw === null
+          ? null
+          : String(managementNoteRaw).trim().slice(0, 2000) || null;
+
+      if (targetType === 'REQUEST') {
+        if (
+          !userCanAccessForm(req.authUser, 'PUBLIC') &&
+          !userHasPerm(req.authUser, 'viewManagementCartable')
+        ) {
+          return res.status(403).json({ error: 'شما مجوز دسترسی به این فرم را ندارید.' });
+        }
+        const existing = await prisma.beneficiaryRequest.findUnique({ where: { id } });
+        if (!existing) {
+          return res.status(404).json({ error: 'پرونده مورد نظر یافت نشد.' });
+        }
+        const updated = await prisma.beneficiaryRequest.update({
+          where: { id },
+          data: {
+            sentToManagement: sent,
+            sentToManagementAt: sent ? new Date() : null,
+            sentToManagementBy: sent ? senderName : null,
+            ...(noteValue !== undefined ? { managementNote: noteValue } : {}),
+          },
+        });
+        return res.json({ targetType: 'REQUEST', item: updated });
+      }
+
+      const existingSub = await prisma.customFormSubmission.findUnique({
+        where: { id },
+        include: { form: true, beneficiary: true },
+      });
+      if (!existingSub) {
+        return res.status(404).json({ error: 'رکورد مورد نظر یافت نشد.' });
+      }
+      const hasProjectAccess =
+        existingSub.programId != null &&
+        (userHasPerm(req.authUser, 'viewProjectParticipants') ||
+          userHasPerm(req.authUser, 'createProg') ||
+          userHasPerm(req.authUser, 'decideProg'));
+      if (
+        !userCanAccessForm(req.authUser, existingSub.formId) &&
+        !hasProjectAccess &&
+        !userHasPerm(req.authUser, 'viewManagementCartable')
+      ) {
+        return res.status(403).json({ error: 'شما مجوز دسترسی به فهرست این فرم را ندارید.' });
+      }
+
+      const updatedSub = await prisma.customFormSubmission.update({
+        where: { id },
+        data: {
+          sentToManagement: sent,
+          sentToManagementAt: sent ? new Date() : null,
+          sentToManagementBy: sent ? senderName : null,
+          ...(noteValue !== undefined ? { managementNote: noteValue } : {}),
+        },
+        include: { form: true, beneficiary: true },
+      });
+      res.json({
+        targetType: 'SUBMISSION',
+        item: formatCustomFormSubmissionRecord(updatedSub),
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'خطا در ارسال پرونده به کارتابل مدیریت', details: String(error) });
+    }
+  }
+);
+
+app.post(
+  '/api/management-cartable/approve',
+  requireAuth,
+  requirePerm('approveManagementCartable', 'decideInbox'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const targetType = req.body?.targetType === 'SUBMISSION' ? 'SUBMISSION' : 'REQUEST';
+      const id = Number(req.body?.id);
+      const rawAmount = req.body?.approvedAmount;
+      const status = req.body?.status;
+      const note = req.body?.note;
+      const managementNote = req.body?.managementNote;
+
+      if (!id || Number.isNaN(id)) {
+        return res.status(400).json({ error: 'شناسه پرونده معتبر نیست.' });
+      }
+      const parsedAmount = Number(rawAmount ?? 0);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+        return res.status(400).json({ error: 'مبلغ مصوب نامعتبر است.' });
+      }
+      const approverName = req.authUser?.name || req.authUser?.username || 'مدیریت';
+      const todayShamsi = getNowTehranShamsi().date;
+
+      if (targetType === 'REQUEST') {
+        const existing = await prisma.beneficiaryRequest.findUnique({ where: { id } });
+        if (!existing) {
+          return res.status(404).json({ error: 'پرونده مورد نظر یافت نشد.' });
+        }
+        const nextStatus =
+          status !== undefined
+            ? String(status)
+            : parsedAmount > 0
+            ? 'APPROVED'
+            : existing.status;
+
+        const updated = await prisma.beneficiaryRequest.update({
+          where: { id },
+          data: {
+            approvedAmount: parsedAmount,
+            approvedDate: parsedAmount > 0 ? todayShamsi : existing.approvedDate,
+            approvedBy: parsedAmount > 0 ? approverName : existing.approvedBy,
+            status: nextStatus,
+            ...(note !== undefined ? { note: note === null ? null : String(note) } : {}),
+            ...(managementNote !== undefined
+              ? { managementNote: managementNote === null ? null : String(managementNote).trim().slice(0, 2000) || null }
+              : {}),
+          },
+        });
+
+        if (nextStatus !== existing.status) {
+          smsService
+            .handleTrigger({
+              eventType: 'REQUEST_STATUS_CHANGED',
+              data: updated,
+              previousStatus: existing.status,
+              currentUser: { id: req.authUser?.id || '', username: approverName, name: approverName },
+            })
+            .catch((e) => console.error('SMS Trigger Error on Management Approval:', e));
+        }
+
+        return res.json({ targetType: 'REQUEST', item: updated });
+      }
+
+      const existingSub = await prisma.customFormSubmission.findUnique({
+        where: { id },
+        include: { form: true, beneficiary: true },
+      });
+      if (!existingSub) {
+        return res.status(404).json({ error: 'رکورد مورد نظر یافت نشد.' });
+      }
+      const nextSubStatus =
+        status !== undefined
+          ? String(status)
+          : parsedAmount > 0
+          ? 'APPROVED'
+          : existingSub.status;
+
+      const updatedSub = await prisma.customFormSubmission.update({
+        where: { id },
+        data: {
+          approvedAmount: parsedAmount,
+          approvedDate: parsedAmount > 0 ? todayShamsi : existingSub.approvedDate,
+          approvedBy: parsedAmount > 0 ? approverName : existingSub.approvedBy,
+          status: nextSubStatus,
+          ...(note !== undefined ? { note: note === null ? null : String(note) } : {}),
+          ...(managementNote !== undefined
+            ? { managementNote: managementNote === null ? null : String(managementNote).trim().slice(0, 2000) || null }
+            : {}),
+        },
+        include: { form: true, beneficiary: true },
+      });
+
+      if (nextSubStatus !== existingSub.status) {
+        const submittedData = safeJsonParseArray(updatedSub.data);
+        fireCustomFormSmsRules({
+          form: updatedSub.form,
+          submission: updatedSub,
+          beneficiary: updatedSub.beneficiary,
+          submittedData,
+          events: ['FORM_STATUS_CHANGED'],
+        }).catch(() => undefined);
+      }
+
+      res.json({
+        targetType: 'SUBMISSION',
+        item: formatCustomFormSubmissionRecord(updatedSub),
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'خطا در تصویب مبلغ پرونده در کارتابل مدیریت', details: String(error) });
+    }
+  }
+);
+
+app.post(
+  '/api/forms/:formKey/management-alert',
+  requireAuth,
+  requirePerm('sendManagementAlert', 'decideInbox', 'manageForms'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const formKey = String(req.params.formKey || '').trim();
+      const isPublic = formKey.toUpperCase() === 'PUBLIC';
+      const accessTarget = isPublic ? 'PUBLIC' : formKey;
+      if (!userCanAccessForm(req.authUser, accessTarget)) {
+        return res.status(403).json({ error: 'شما مجوز دسترسی به این فرم را ندارید.' });
+      }
+
+      const appCfg = await prisma.appConfig.findUnique({ where: { id: 1 } });
+      const instName = appCfg?.instName || 'مؤسسه خیریه';
+
+      let formTitle = 'فرم درخواست عمومی';
+      let alertCfg = parseFormManagementAlertConfig(null, formTitle);
+      let totalCount = 0;
+      let cartableCount = 0;
+
+      if (isPublic) {
+        const schema = parsePublicFormSchema(appCfg?.publicFormConfig);
+        formTitle = schema.title || formTitle;
+        alertCfg = parseFormManagementAlertConfig(schema.managementAlertConfig, formTitle);
+        const [tCount, cCount] = await Promise.all([
+          prisma.beneficiaryRequest.count(),
+          prisma.beneficiaryRequest.count({ where: { sentToManagement: true } }),
+        ]);
+        totalCount = tCount;
+        cartableCount = cCount;
+      } else {
+        const customForm = await prisma.customForm.findUnique({ where: { id: formKey } });
+        if (!customForm) {
+          return res.status(404).json({ error: 'فرم مورد نظر یافت نشد.' });
+        }
+        formTitle = customForm.title;
+        alertCfg = parseFormManagementAlertConfig(customForm.managementAlertConfig, formTitle);
+        const [tCount, cCount] = await Promise.all([
+          prisma.customFormSubmission.count({ where: { formId: customForm.id } }),
+          prisma.customFormSubmission.count({ where: { formId: customForm.id, sentToManagement: true } }),
+        ]);
+        totalCount = tCount;
+        cartableCount = cCount;
+      }
+
+      if (!alertCfg.enabled) {
+        return res.status(400).json({
+          error: 'قابلیت «ارسال اعلان به مدیریت» برای این فرم در تنظیمات فرم‌ساز فعال نشده است.',
+        });
+      }
+
+      const senderName = req.authUser?.name || req.authUser?.username || 'کارشناس';
+      const nowShamsi = getNowTehranShamsi();
+      const extraNote =
+        typeof req.body?.extraNote === 'string' && req.body.extraNote.trim()
+          ? req.body.extraNote.trim().slice(0, 500)
+          : '';
+
+      const rawTemplate =
+        alertCfg.messageTemplate ||
+        `مدیر محترم؛ پرونده‌های آماده {formTitle} ({cartableCount} مورد در کارتابل مدیریت) آماده بررسی است.`;
+
+      let renderedBody = rawTemplate
+        .split('{formTitle}').join(formTitle)
+        .split('{cartableCount}').join(String(cartableCount))
+        .split('{totalCount}').join(String(totalCount))
+        .split('{senderName}').join(senderName)
+        .split('{instName}').join(instName)
+        .split('{date}').join(nowShamsi.date)
+        .split('{time}').join(nowShamsi.time);
+
+      if (extraNote) {
+        renderedBody = `${renderedBody.trim()}\nتوضیح ارسالی: ${extraNote}`;
+      }
+
+      const finalSmsMessage = appendSmsCancellationFooter(renderedBody);
+      const finalPushMessage = renderedBody.trim();
+
+      const smsRecipients = alertCfg.smsEnabled
+        ? Array.from(new Set(extractIranMobilesFromText(alertCfg.smsNumbers)))
+        : [];
+      const pushTargets = alertCfg.pushEnabled
+        ? Array.from(new Set(alertCfg.pushUsernames))
+        : [];
+
+      if (smsRecipients.length === 0 && pushTargets.length === 0) {
+        return res.status(400).json({
+          error:
+            'هیچ گیرنده پیامک یا کاربر گیرنده پوش نوتیفیکیشن برای این فرم تنظیم نشده است. لطفاً در تنظیمات فرم‌ساز شماره‌ها یا کاربران مدیریت را مشخص کنید.',
+        });
+      }
+
+      const smsResult = {
+        enabled: alertCfg.smsEnabled,
+        recipients: smsRecipients,
+        sentCount: 0,
+        simulatedCount: 0,
+        failedCount: 0,
+        errors: [] as string[],
+      };
+
+      if (alertCfg.smsEnabled && smsRecipients.length > 0) {
+        const smsConfig = await prisma.smsConfig.findUnique({ where: { id: 1 } });
+        const hasRealKey =
+          Boolean(smsConfig?.isEnabled) &&
+          Boolean(smsConfig?.apiKey && smsConfig.apiKey.trim() !== '' && smsConfig.apiKey !== 'DEMO_KEY');
+
+        for (const phone of smsRecipients) {
+          let sendRes: { success: boolean; messageId?: string; cost?: number; error?: string };
+          if (!smsConfig || !smsConfig.isEnabled) {
+            sendRes = {
+              success: true,
+              messageId: 'SIMULATED-' + Math.floor(100000 + Math.random() * 900000),
+            };
+            smsResult.simulatedCount++;
+          } else if (!hasRealKey) {
+            sendRes = {
+              success: true,
+              messageId: 'SIMULATED-' + Math.floor(100000 + Math.random() * 900000),
+            };
+            smsResult.simulatedCount++;
+          } else {
+            sendRes = await smsService.sendGhasedak(
+              smsConfig.apiKey,
+              smsConfig.senderLine,
+              phone,
+              finalSmsMessage,
+              { templateType: 'SIMPLE' }
+            );
+            if (sendRes.success) {
+              smsResult.sentCount++;
+            } else {
+              smsResult.failedCount++;
+              if (sendRes.error) smsResult.errors.push(`${phone}: ${sendRes.error}`);
+            }
+          }
+
+          await prisma.smsLog
+            .create({
+              data: {
+                ruleTitle: `[اعلان به مدیریت] ${formTitle}`,
+                eventType: 'MANAGEMENT_ALERT',
+                receptor: phone,
+                message: finalSmsMessage,
+                status: !hasRealKey ? 'SIMULATED' : sendRes.success ? 'SUCCESS' : 'FAILED',
+                providerMsgId: sendRes.messageId || null,
+                cost: sendRes.cost || null,
+                errorDetails: sendRes.error || null,
+              },
+            })
+            .catch(() => undefined);
+        }
+      }
+
+      const pushResult = {
+        enabled: alertCfg.pushEnabled,
+        targetUsernames: pushTargets,
+        sentCount: 0,
+        failedCount: 0,
+      };
+
+      if (alertCfg.pushEnabled && pushTargets.length > 0) {
+        for (const username of pushTargets) {
+          const pRes = await pushService.sendNotification({
+            title: `اعلان مدیریت — ${formTitle}`,
+            body: finalPushMessage,
+            url: '/admin/cartable',
+            username,
+          });
+          pushResult.sentCount += pRes.sentCount;
+          pushResult.failedCount += pRes.failedCount;
+        }
+      }
+
+      res.json({
+        success: true,
+        finalSmsMessage,
+        finalPushMessage,
+        sms: smsResult,
+        push: pushResult,
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'خطا در ارسال اعلان به مدیریت', details: String(error) });
     }
   }
 );
@@ -6108,7 +6745,15 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
         if (s.programId) {
           const key = `${s.programId}:${s.formId}`;
           if (!subByProgAndForm.has(key)) {
-            const { proposedBudget: _pb, proposedBudgetNote: _pbn, ...safeSub } = formatCustomFormSubmissionRecord(s);
+            const {
+              proposedBudget: _pb,
+              proposedBudgetNote: _pbn,
+              sentToManagement: _stm,
+              sentToManagementAt: _stma,
+              sentToManagementBy: _stmb,
+              managementNote: _mn,
+              ...safeSub
+            } = formatCustomFormSubmissionRecord(s);
             subByProgAndForm.set(key, safeSub);
           }
         }
@@ -6178,13 +6823,29 @@ app.get('/api/beneficiary/portal', requireBeneficiaryAuth, async (req: Beneficia
       ? await findBeneficiaryPublicRequest(beneficiary)
       : null;
     const publicRequest = rawPublicRequest
-      ? (({ proposedBudget: _pb, proposedBudgetNote: _pbn, ...rest }) => rest)(rawPublicRequest)
+      ? (({
+          proposedBudget: _pb,
+          proposedBudgetNote: _pbn,
+          sentToManagement: _stm,
+          sentToManagementAt: _stma,
+          sentToManagementBy: _stmb,
+          managementNote: _mn,
+          ...rest
+        }) => rest)(rawPublicRequest)
       : null;
 
     const subMap = new Map<string, any>();
     for (const s of submissions) {
       if (!subMap.has(s.formId)) {
-        const { proposedBudget: _pb, proposedBudgetNote: _pbn, ...safeSub } = formatCustomFormSubmissionRecord(s);
+        const {
+          proposedBudget: _pb,
+          proposedBudgetNote: _pbn,
+          sentToManagement: _stm,
+          sentToManagementAt: _stma,
+          sentToManagementBy: _stmb,
+          managementNote: _mn,
+          ...safeSub
+        } = formatCustomFormSubmissionRecord(s);
         subMap.set(s.formId, safeSub);
       }
     }

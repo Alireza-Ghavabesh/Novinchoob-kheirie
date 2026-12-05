@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ClipboardList,
+  ClipboardCheck,
   Globe,
 } from 'lucide-react';
 import {
@@ -39,6 +40,7 @@ import { UsersTab } from './UsersTab';
 import { SettingsTab } from './SettingsTab';
 import { SmsTab } from './SmsTab';
 import { FormsTab } from './FormsTab';
+import { ManagementCartableTab } from './ManagementCartableTab';
 
 interface AdminLayoutProps {
   currentUser: StaffUser;
@@ -58,6 +60,7 @@ interface AdminLayoutProps {
 
 export type AdminTab =
   | 'inbox'
+  | 'cartable'
   | 'programs'
   | 'portals'
   | 'calendar'
@@ -69,6 +72,7 @@ export type AdminTab =
 
 const VALID_ADMIN_TABS: AdminTab[] = [
   'inbox',
+  'cartable',
   'programs',
   'portals',
   'calendar',
@@ -116,6 +120,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     hasPermission(currentUser, 'decideInbox') ||
     hasPermission(currentUser, 'editInspectionStatus') ||
     hasPermission(currentUser, 'editProposedBudget');
+  const canCartable = hasPermission(currentUser, 'viewManagementCartable');
   const canProg =
     hasPermission(currentUser, 'viewProg') ||
     hasPermission(currentUser, 'createProg') ||
@@ -142,6 +147,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const isTabAllowed = useCallback(
     (tab: AdminTab) => {
       if (tab === 'inbox') return canInbox;
+      if (tab === 'cartable') return canCartable;
       if (tab === 'programs') return canProg;
       if (tab === 'portals') return canPortals;
       if (tab === 'calendar') return canCalendar;
@@ -152,12 +158,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       if (tab === 'settings') return canSettings;
       return false;
     },
-    [canInbox, canProg, canPortals, canCalendar, canFin, canUsers, canSms, canForms, canSettings]
+    [canInbox, canCartable, canProg, canPortals, canCalendar, canFin, canUsers, canSms, canForms, canSettings]
   );
 
   // Determine default tab based on user permissions
   const getInitialTab = useCallback((): AdminTab => {
     if (canInbox) return 'inbox';
+    if (canCartable) return 'cartable';
     if (canForms) return 'forms';
     if (canProg) return 'programs';
     if (canPortals) return 'portals';
@@ -166,7 +173,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     if (canUsers) return 'users';
     if (canSettings) return 'settings';
     return 'calendar';
-  }, [canInbox, canForms, canProg, canPortals, canFin, canSms, canUsers, canSettings]);
+  }, [canInbox, canCartable, canForms, canProg, canPortals, canFin, canSms, canUsers, canSettings]);
 
   const initialRoute = parseAdminRouteFromLocation();
   const [activeTab, setActiveTab] = useState<AdminTab>(() =>
@@ -384,6 +391,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             </button>
           )}
 
+          {canCartable && (
+            <button
+              onClick={() => switchTab('cartable')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg font-semibold transition cursor-pointer ${
+                activeTab === 'cartable'
+                  ? 'bg-amber-600 text-white shadow'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <ClipboardCheck className="w-4 h-4 text-amber-300" />
+              <span>کارتابل مدیریت</span>
+            </button>
+          )}
+
           {canProg && (
             <button
               onClick={() => switchTab('programs')}
@@ -508,6 +529,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             config={config}
             entities={entities}
             onRefresh={onRefreshRequests}
+          />
+        )}
+
+        {activeTab === 'cartable' && canCartable && (
+          <ManagementCartableTab
+            currentUser={currentUser}
+            config={config}
+            onRefreshParent={() => {
+              onRefreshRequests();
+              loadPortalsAndSupporting();
+            }}
           />
         )}
 
@@ -695,6 +727,18 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           >
             <Inbox className="w-4 h-4" />
             <span>نیازمندان</span>
+          </button>
+        )}
+
+        {canCartable && (
+          <button
+            onClick={() => switchTab('cartable')}
+            className={`flex flex-col items-center gap-1 min-w-[46px] ${
+              activeTab === 'cartable' ? 'text-amber-700 font-bold' : 'text-slate-500'
+            }`}
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            <span>کارتابل</span>
           </button>
         )}
 

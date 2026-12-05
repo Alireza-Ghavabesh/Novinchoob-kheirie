@@ -52,6 +52,10 @@ export interface BeneficiaryRequest {
   inspectionStatus?: string | null;
   proposedBudget?: number | null;
   proposedBudgetNote?: string | null;
+  sentToManagement?: boolean;
+  sentToManagementAt?: string | null;
+  sentToManagementBy?: string | null;
+  managementNote?: string | null;
   customFields?: string | null;
   beneficiaryId?: string | null;
   createdAt: string;
@@ -161,6 +165,11 @@ export interface UserPermissions {
   editProposedBudget?: boolean;
   deleteInbox?: boolean;
   exportInbox?: boolean;
+  // کارتابل مدیریت و اعلانات مدیریتی
+  viewManagementCartable?: boolean;
+  sendToManagementCartable?: boolean;
+  approveManagementCartable?: boolean;
+  sendManagementAlert?: boolean;
   // دسترسی تفکیکی به فهرست فرم‌ها
   formAccessScope?: 'ALL' | 'SELECTED';
   allowedFormIds?: string[];
@@ -347,6 +356,7 @@ export interface CustomForm {
   smsRules: import('../utils/publicFormConfig').CustomFormSmsRule[];
   fields: import('../utils/publicFormConfig').CustomFormField[];
   printConfig?: import('../utils/publicFormConfig').FormPrintConfig;
+  managementAlertConfig?: import('../utils/publicFormConfig').FormManagementAlertConfig;
   submissionsCount?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -367,6 +377,13 @@ export interface CustomFormSubmission {
   inspectionStatus?: string | null;
   proposedBudget?: number | null;
   proposedBudgetNote?: string | null;
+  approvedAmount?: number;
+  approvedDate?: string | null;
+  approvedBy?: string | null;
+  sentToManagement?: boolean;
+  sentToManagementAt?: string | null;
+  sentToManagementBy?: string | null;
+  managementNote?: string | null;
   expertMessage?: string | null;
   expertMessageAt?: string | null;
   expertMessageBy?: string | null;
@@ -374,6 +391,50 @@ export interface CustomFormSubmission {
   notificationResult?: BeneficiaryNotifyResult;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface StaffPushTarget {
+  id: string;
+  username: string;
+  name: string;
+  role: string;
+  isActive: boolean;
+  pushDeviceCount: number;
+}
+
+export interface ManagementCartableResponse {
+  requests: BeneficiaryRequest[];
+  submissions: Array<
+    CustomFormSubmission & {
+      formMeta?: {
+        id: string;
+        title: string;
+        fields: import('../utils/publicFormConfig').CustomFormField[];
+        printConfig?: import('../utils/publicFormConfig').FormPrintConfig;
+        inspectionOptions?: string[];
+      };
+    }
+  >;
+}
+
+export interface ManagementAlertSendResult {
+  success: boolean;
+  finalSmsMessage: string;
+  finalPushMessage: string;
+  sms: {
+    enabled: boolean;
+    recipients: string[];
+    sentCount: number;
+    simulatedCount: number;
+    failedCount: number;
+    errors?: string[];
+  };
+  push: {
+    enabled: boolean;
+    targetUsernames: string[];
+    sentCount: number;
+    failedCount: number;
+  };
 }
 
 export interface BeneficiaryNotification {

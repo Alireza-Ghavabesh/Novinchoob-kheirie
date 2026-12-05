@@ -54,6 +54,7 @@ import {
   ShieldAlert,
   Save,
   Printer,
+  CheckCircle2,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { canAccessForm, hasPermission, renderSmsTemplatePreview } from '../../utils/permissions';
@@ -62,6 +63,7 @@ import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
 import { PrintVoucherSheet, buildPublicRequestPrintableRows } from './PrintVoucherSheet';
+import { ManagementAlertButton } from './ManagementAlertModal';
 
 interface RequestsTabProps {
   requests: BeneficiaryRequest[];
@@ -155,7 +157,11 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const [detailInspectionInput, setDetailInspectionInput] = useState<string>('انجام نشده');
   const [detailProposedBudgetInput, setDetailProposedBudgetInput] = useState<string>('');
   const [detailProposedBudgetNoteInput, setDetailProposedBudgetNoteInput] = useState<string>('');
+  const [detailApprovedAmountInput, setDetailApprovedAmountInput] = useState<string>('');
+  const [detailStatusInput, setDetailStatusInput] = useState<'PENDING' | 'APPROVED' | 'NEEDS_INFO' | 'REJECTED'>('PENDING');
+  const [detailNoteInput, setDetailNoteInput] = useState<string>('');
   const [detailReviewSaving, setDetailReviewSaving] = useState(false);
+  const [sendingCartableReq, setSendingCartableReq] = useState(false);
   const [detailReviewMsg, setDetailReviewMsg] = useState('');
   const [detailReviewError, setDetailReviewError] = useState('');
   const [printingReq, setPrintingReq] = useState(false);
@@ -191,6 +197,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   // Granular Permissions
   const canCreate = hasPermission(currentUser, 'createRequest');
   const canDecide = hasPermission(currentUser, 'decideInbox');
+  const canApproveAmount = hasPermission(currentUser, 'approveManagementCartable') || canDecide;
+  const canSendToCartable = hasPermission(currentUser, 'sendToManagementCartable') || canDecide;
+  const canSendManagementAlert = hasPermission(currentUser, 'sendManagementAlert') || canDecide;
   const canEditInspection = hasPermission(currentUser, 'editInspectionStatus') || canDecide;
   const canEditProposedBudget = hasPermission(currentUser, 'editProposedBudget') || canDecide;
   const canDelete = hasPermission(currentUser, 'deleteInbox');
@@ -267,6 +276,13 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       formatBudgetInputWithCommas(viewDetailsReq.proposedBudget)
     );
     setDetailProposedBudgetNoteInput(viewDetailsReq.proposedBudgetNote || '');
+    setDetailApprovedAmountInput(
+      viewDetailsReq.approvedAmount && viewDetailsReq.approvedAmount > 0
+        ? formatBudgetInputWithCommas(viewDetailsReq.approvedAmount)
+        : ''
+    );
+    setDetailStatusInput(viewDetailsReq.status || 'PENDING');
+    setDetailNoteInput(viewDetailsReq.note || '');
     setDetailReviewMsg('');
     setDetailReviewError('');
   }, [viewDetailsReq?.id, configuredInspectionOptions]);
@@ -305,7 +321,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   );
 
   const handleSaveDetailReview = async () => {
-    if (!viewDetailsReq || (!canEditInspection && !canEditProposedBudget)) return;
+    if (
+      !viewDetailsReq ||
+      (!canEditInspection && !canEditProposedBudget && !canApproveAmount)
+    ) {
+      return;
+    }
     let parsedBudget: number | null | undefined = undefined;
     if (canEditProposedBudget) {
       const candidate = parseBudgetInputNumber(detailProposedBudgetInput);
@@ -315,6 +336,17 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
       }
       parsedBudget = candidate;
     }
+
+    let parsedApprovedAmount: number | undefined = undefined;
+    if (canApproveAmount) {
+      const candidateApp = parseBudgetInputNumber(detailApprovedAmountInput);
+      if (candidateApp !== null && Number.isNaN(candidateApp)) {
+        setDetailReviewError('مبلغ مصوب باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
+      }
+      parsedApprovedAmount = candidateApp === null ? 0 : candidateApp;
+    }
+
     setDetailReviewSaving(true);
     setDetailReviewError('');
     setDetailReviewMsg('');
@@ -323,20 +355,58 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         inspectionStatus?: string;
         proposedBudget?: number | null;
         proposedBudgetNote?: string | null;
+        approvedAmount?: number;
+        status?: 'PENDING' | 'APPROVED' | 'NEEDS_INFO' | 'REJECTED';
+        note?: string | null;
+        approvedDate?: string | null;
+        approvedBy?: string | null;
       } = {};
       if (canEditInspection) payload.inspectionStatus = detailInspectionInput;
       if (canEditProposedBudget) {
         payload.proposedBudget = parsedBudget;
         payload.proposedBudgetNote = detailProposedBudgetNoteInput.trim() || null;
       }
+      if (canApproveAmount) {
+        payload.approvedAmount = parsedApprovedAmount;
+        payload.status = detailStatusInput;
+        payload.note = detailNoteInput.trim() || null;
+        if (
+          (parsedApprovedAmount && parsedApprovedAmount > 0) ||
+          detailStatusInput === 'APPROVED'
+        ) {
+          payload.approvedDate = viewDetailsReq.approvedDate || getTodayShamsi().formatted;
+          payload.approvedBy = currentUser.name;
+        }
+      }
       const updated = await api.updateRequest(viewDetailsReq.id, payload);
       setViewDetailsReq(updated);
-      setDetailReviewMsg('تغییرات ارزیابی با موفقیت ذخیره شد.');
+      setDetailReviewMsg('تغییرات ارزیابی و تصویب پرونده با موفقیت ذخیره شد.');
       onRefresh();
     } catch (err: any) {
-      setDetailReviewError(err.message || 'خطا در ذخیره وضعیت بازرسی و بودجه پیشنهادی');
+      setDetailReviewError(err.message || 'خطا در ذخیره وضعیت بازرسی و بودجه');
     } finally {
       setDetailReviewSaving(false);
+    }
+  };
+
+  const handleSendReqToCartable = async () => {
+    if (!viewDetailsReq) return;
+    setSendingCartableReq(true);
+    setDetailReviewError('');
+    setDetailReviewMsg('');
+    try {
+      const res = await api.sendToManagementCartable({
+        targetType: 'REQUEST',
+        id: viewDetailsReq.id,
+        sent: true,
+      });
+      setViewDetailsReq(res.item as BeneficiaryRequest);
+      setDetailReviewMsg('پرونده با موفقیت در کارتابل مدیریت ثبت و ارسال شد.');
+      onRefresh();
+    } catch (err: any) {
+      setDetailReviewError(err.message || 'خطا در ارسال به کارتابل مدیریت');
+    } finally {
+      setSendingCartableReq(false);
     }
   };
 
@@ -915,6 +985,18 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
               <span>ثبت پرونده دستی</span>
             </button>
           )}
+
+          {/* Top-of-list Management Alert Button */}
+          <ManagementAlertButton
+            formKey="PUBLIC"
+            formTitle={formSchema.title || 'فرم درخواست عمومی'}
+            alertConfig={formSchema.managementAlertConfig}
+            totalCount={requests.length}
+            cartableCount={requests.filter((r) => r.sentToManagement).length}
+            senderName={currentUser.name || currentUser.username}
+            instName={config?.instName}
+            canSend={canSendManagementAlert}
+          />
         </div>
       </div>
 
@@ -930,7 +1012,6 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 <th className="py-3.5 px-4">موضوع نیاز</th>
                 <th className="py-3.5 px-4">مبلغ درخواستی / مصوب</th>
                 <th className="py-3.5 px-4">بودجه پیشنهادی</th>
-                <th className="py-3.5 px-4">توضیحات</th>
                 <th className="py-3.5 px-4">وضعیت</th>
                 <th className="py-3.5 px-4">وضعیت بازرسی میدانی</th>
                 <th className="py-3.5 px-4 text-center">عملیات کمیسیون</th>
@@ -939,7 +1020,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-8 text-center text-slate-400">
+                  <td colSpan={9} className="py-8 text-center text-slate-400">
                     پرونده‌ای مطابق با فیلترهای انتخابی یافت نشد.
                   </td>
                 </tr>
@@ -990,16 +1071,15 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
                     {/* Proposed Budget (strictly read-only in table; editable ONLY inside Eye modal) */}
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      {req.proposedBudget !== null && req.proposedBudget !== undefined ? (
-                        <span className="font-bold text-emerald-800">
-                          {formatToman(req.proposedBudget)} تومان
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">ثبت نشده</span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-4 align-middle">
+                      <div>
+                        {req.proposedBudget !== null && req.proposedBudget !== undefined ? (
+                          <span className="font-bold text-emerald-800">
+                            {formatToman(req.proposedBudget)} تومان
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">ثبت نشده</span>
+                        )}
+                      </div>
                       <BudgetNoteHoverCell
                         note={req.proposedBudgetNote}
                         budget={req.proposedBudget}
@@ -1751,12 +1831,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 );
               })()}
 
-              {/* Admin Field Inspection & Proposed Budget Control (Editable ONLY inside Eye popup by permitted staff) */}
-              {(canEditInspection || canEditProposedBudget) && (
+              {/* Admin Field Inspection, Proposed Budget & Management Approval Control (Editable inside Eye popup by permitted staff) */}
+              {(canEditInspection || canEditProposedBudget || canApproveAmount) && (
                 <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-3 no-print">
                   <div className="flex items-center justify-between gap-2 border-b border-indigo-200/80 pb-2">
                     <span className="font-extrabold text-indigo-950 text-xs">
-                      ارزیابی بازرسی میدانی و تعیین بودجه پیشنهادی (ویژه کارشناس مجاز)
+                      ارزیابی بازرسی میدانی، بودجه پیشنهادی و تصویب مبلغ مدیریت
                     </span>
                   </div>
 
@@ -1834,6 +1914,80 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {canApproveAmount && (
+                      <>
+                        <div>
+                          <label className="block font-semibold text-amber-900 mb-1">
+                            مبلغ مصوب مدیریت (تومان)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={detailApprovedAmountInput}
+                            onChange={(e) =>
+                              setDetailApprovedAmountInput(
+                                formatBudgetInputWithCommas(e.target.value)
+                              )
+                            }
+                            placeholder="مثلاً 10,000,000"
+                            className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/50 outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-amber-500 font-bold"
+                          />
+                          {(() => {
+                            const n = Number(
+                              toEnglishDigits(detailApprovedAmountInput).replace(/,/g, '').trim()
+                            );
+                            if (
+                              detailApprovedAmountInput.trim() !== '' &&
+                              !isNaN(n) &&
+                              isFinite(n) &&
+                              n > 0
+                            ) {
+                              return (
+                                <span className="block text-[10px] text-amber-800 font-semibold mt-1">
+                                  معادل: {numberToPersianWords(Math.round(n))}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              وضعیت نهایی پرونده
+                            </label>
+                            <select
+                              value={detailStatusInput}
+                              onChange={(e) =>
+                                setDetailStatusInput(
+                                  e.target.value as 'PENDING' | 'APPROVED' | 'NEEDS_INFO' | 'REJECTED'
+                                )
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-amber-500"
+                            >
+                              <option value="PENDING">در حال بررسی</option>
+                              <option value="APPROVED">تأیید و مصوب شده</option>
+                              <option value="NEEDS_INFO">نقص مدارک / نیازمند اصلاح</option>
+                              <option value="REJECTED">رد شده</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              یادداشت کمیسیون / مدیریت
+                            </label>
+                            <input
+                              type="text"
+                              value={detailNoteInput}
+                              onChange={(e) => setDetailNoteInput(e.target.value)}
+                              placeholder="توضیح یا نظر مدیریت (اختیاری)"
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white outline-none text-xs"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {detailReviewError && (
@@ -1858,7 +2012,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     >
                       <Save className="w-3.5 h-3.5" />
                       <span>
-                        {detailReviewSaving ? 'در حال ذخیره...' : 'ذخیره ارزیابی پرونده'}
+                        {detailReviewSaving ? 'در حال ذخیره...' : 'ذخیره ارزیابی / مبلغ مصوب'}
                       </span>
                     </button>
                   </div>
@@ -1910,6 +2064,32 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     </button>
                   );
                 })()}
+
+                {canSendToCartable && (
+                  <button
+                    type="button"
+                    disabled={sendingCartableReq}
+                    onClick={handleSendReqToCartable}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 ${
+                      viewDetailsReq.sentToManagement
+                        ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                        : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                    }`}
+                  >
+                    {viewDetailsReq.sentToManagement ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>
+                      {sendingCartableReq
+                        ? 'در حال ارسال...'
+                        : viewDetailsReq.sentToManagement
+                        ? 'ارسال‌شده به کارتابل مدیریت'
+                        : 'ارسال در کارتابل مدیریت'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2">

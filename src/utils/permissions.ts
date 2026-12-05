@@ -62,6 +62,36 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
     ],
   },
   {
+    id: 'management_cartable',
+    title: 'کارتابل مدیریت و اعلانات مدیریتی',
+    subtitle: 'کنترل دسترسی به کارتابل دفتر مدیریت، تصویب مبالغ و ارسال اعلان به مدیریت',
+    color: 'amber',
+    items: [
+      {
+        key: 'viewManagementCartable',
+        label: 'مشاهده تب «کارتابل مدیریت»',
+        description: 'دسترسی اختصاصی به تب کارتابل مدیریت و مشاهده پرونده‌های آماده ارائه‌شده به مدیریت (بدون این تیک تب مخفی است)',
+        adminBadge: true,
+      },
+      {
+        key: 'sendToManagementCartable',
+        label: 'ارسال پرونده‌ها به کارتابل مدیریت',
+        description: 'نمایش دکمه «ارسال در کارتابل مدیریت» در پنجره جزئیات (چشم) برای ارجاع پرونده آماده به دفتر مدیریت',
+      },
+      {
+        key: 'approveManagementCartable',
+        label: 'تصویب و تعیین مبلغ مصوب',
+        description: 'ثبت و تایید مبلغ مصوب نهایی پرونده‌ها هم در کارتابل مدیریت و هم در پنجره جزئیات (دکمه چشم)',
+        adminBadge: true,
+      },
+      {
+        key: 'sendManagementAlert',
+        label: 'ارسال اعلان به مدیریت (بالای فهرست)',
+        description: 'امکان استفاده از دکمه «ارسال اعلان به مدیریت» (پیامک / پوش) در بالای فهرست متقاضیان فرم‌ها',
+      },
+    ],
+  },
+  {
     id: 'beneficiary_notify',
     title: 'ارتباط با مددجویان و اعلانات',
     subtitle: 'تعیین دقیق کانال‌های مجاز پیام‌رسانی به مددجو',
@@ -262,9 +292,25 @@ export const ROLE_PRESETS: RolePreset[] = [
       editProposedBudget: true,
       decideInbox: true,
       exportInbox: true,
+      sendToManagementCartable: true,
+      sendManagementAlert: true,
       sendBeneficiaryBell: true,
       sendBeneficiarySms: true,
       sendBeneficiaryPush: true,
+      viewCalendar: true,
+    },
+  },
+  {
+    id: 'management_office',
+    label: 'مسئول دفتر مدیریت (کارتابل و تصویب مبلغ)',
+    roleTitle: 'مسئول دفتر مدیریت',
+    perms: {
+      ...EMPTY_PERMISSIONS,
+      viewManagementCartable: true,
+      approveManagementCartable: true,
+      sendToManagementCartable: true,
+      viewInbox: true,
+      viewForms: true,
       viewCalendar: true,
     },
   },
@@ -375,6 +421,10 @@ export const ROLE_PRESETS: RolePreset[] = [
       decideInbox: true,
       deleteInbox: true,
       exportInbox: true,
+      viewManagementCartable: true,
+      sendToManagementCartable: true,
+      approveManagementCartable: true,
+      sendManagementAlert: true,
       sendBeneficiaryBell: true,
       sendBeneficiarySms: true,
       sendBeneficiaryPush: true,
@@ -416,9 +466,12 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
   if (user.username === 'admin') return true;
   const p = user.perms || {};
 
-  // Strictly admin-only unless explicitly granted
+  // Strictly admin-only or explicit grant
   if (key === 'manageSmsTemplates') {
     return p.manageSmsTemplates === true;
+  }
+  if (key === 'viewManagementCartable') {
+    return p.viewManagementCartable === true;
   }
 
   if (typeof p[key] === 'boolean') {
@@ -433,6 +486,9 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
     case 'editInspectionStatus':
     case 'editProposedBudget':
     case 'deleteInbox':
+    case 'sendToManagementCartable':
+    case 'approveManagementCartable':
+    case 'sendManagementAlert':
       return Boolean(p.decideInbox);
     case 'sendBeneficiaryBell':
     case 'sendBeneficiarySms':

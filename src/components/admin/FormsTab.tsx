@@ -30,6 +30,8 @@ import {
   Smartphone,
   ListChecks,
   Printer,
+  Send,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   AppConfig,
@@ -46,8 +48,10 @@ import {
   CustomFormSmsRule,
   DEFAULT_INSPECTION_OPTIONS,
   EntityDefinition,
+  FormManagementAlertConfig,
   FormPrintConfig,
   buildMergedFormFieldsForView,
+  createDefaultFormManagementAlertConfig,
   createDefaultFormPrintConfig,
   createPublicRequestFormTemplateFields,
   formatEntityRowSummary,
@@ -55,6 +59,7 @@ import {
   getInspectionBadgeStyle,
   getSubmittedFiles,
   parseCustomFormSmsRules,
+  parseFormManagementAlertConfig,
   parseFormPrintConfig,
   parseInspectionOptionsList,
   parsePublicFormSchema,
@@ -74,10 +79,12 @@ import { EntitiesManagerSection } from './EntitiesManagerSection';
 import { FormFieldsEditor } from './FormFieldsEditor';
 import { FormSmsRulesSection } from './FormSmsRulesSection';
 import { FormPrintSettingsSection } from './FormPrintSettingsSection';
+import { FormManagementAlertSettingsSection } from './FormManagementAlertSettingsSection';
 import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 import { PublicFormBuilderSection } from './PublicFormBuilderSection';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { TablePagination } from './TablePagination';
+import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
 
 interface FormsTabProps {
   currentUser?: StaffUser;
@@ -110,6 +117,10 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const canManageForms = !currentUser || hasPermission(currentUser, 'manageForms');
   const canManageEntities = !currentUser || hasPermission(currentUser, 'manageEntities') || canManageForms;
   const canDecideSub = !currentUser || hasPermission(currentUser, 'decideInbox') || canManageForms;
+  const canApproveAmount =
+    !currentUser || hasPermission(currentUser, 'approveManagementCartable') || canDecideSub;
+  const canSendToCartable =
+    !currentUser || hasPermission(currentUser, 'sendToManagementCartable') || canDecideSub;
   const canEditInspection = !currentUser || hasPermission(currentUser, 'editInspectionStatus') || canDecideSub;
   const canEditProposedBudget = !currentUser || hasPermission(currentUser, 'editProposedBudget') || canDecideSub;
   const canDeleteSub = !currentUser || hasPermission(currentUser, 'deleteInbox') || canManageForms;
@@ -157,6 +168,9 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const [printConfig, setPrintConfig] = useState<FormPrintConfig>(() =>
     createDefaultFormPrintConfig('حواله رسمی و برگ مشخصات پرونده')
   );
+  const [managementAlertConfig, setManagementAlertConfig] = useState<FormManagementAlertConfig>(() =>
+    createDefaultFormManagementAlertConfig('')
+  );
   const [savingForm, setSavingForm] = useState(false);
   const [printingSub, setPrintingSub] = useState(false);
 
@@ -171,6 +185,8 @@ export const FormsTab: React.FC<FormsTabProps> = ({
   const [subInspectionInput, setSubInspectionInput] = useState<string>(DEFAULT_INSPECTION_OPTIONS[0]);
   const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
   const [subProposedBudgetNoteInput, setSubProposedBudgetNoteInput] = useState<string>('');
+  const [subApprovedAmountInput, setSubApprovedAmountInput] = useState<string>('');
+  const [sendingCartableSub, setSendingCartableSub] = useState(false);
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
   const [subSendSms, setSubSendSms] = useState(true);
   const [subSendInApp, setSubSendInApp] = useState(true);
@@ -221,6 +237,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setNewInspectionOpt('');
     setFields([]);
     setPrintConfig(createDefaultFormPrintConfig('حواله رسمی و برگ مشخصات پرونده'));
+    setManagementAlertConfig(createDefaultFormManagementAlertConfig(''));
     setErrorMsg('');
   };
 
@@ -309,6 +326,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         f.title ? `حواله رسمی و برگ مشخصات ${f.title}` : 'حواله رسمی و برگ مشخصات پرونده'
       )
     );
+    setManagementAlertConfig(parseFormManagementAlertConfig(f.managementAlertConfig, f.title));
     setErrorMsg('');
     setShowEditor(true);
   };
@@ -372,6 +390,10 @@ export const FormsTab: React.FC<FormsTabProps> = ({
         printConfig: parseFormPrintConfig(
           printConfig,
           title.trim() ? `حواله رسمی و برگ مشخصات ${title.trim()}` : 'حواله رسمی و برگ مشخصات پرونده'
+        ),
+        managementAlertConfig: parseFormManagementAlertConfig(
+          managementAlertConfig,
+          title.trim()
         ),
       };
       if (editingFormId) {
@@ -454,6 +476,11 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setSubInspectionInput(sub.inspectionStatus || defaultInsp);
     setSubProposedBudgetInput(formatBudgetInputWithCommas(sub.proposedBudget));
     setSubProposedBudgetNoteInput(sub.proposedBudgetNote || '');
+    setSubApprovedAmountInput(
+      sub.approvedAmount && sub.approvedAmount > 0
+        ? formatBudgetInputWithCommas(sub.approvedAmount)
+        : ''
+    );
     setSubExpertMsgInput(sub.expertMessage || '');
     setSubSendSms(true);
     setSubSendInApp(canSendBell);
@@ -462,6 +489,28 @@ export const FormsTab: React.FC<FormsTabProps> = ({
     setSubSendPush(canSendPush);
     setSubFeedback('');
     setErrorMsg('');
+  };
+
+  const handleSendSubToCartable = async () => {
+    if (!selectedSub) return;
+    setSendingCartableSub(true);
+    setErrorMsg('');
+    setSubFeedback('');
+    try {
+      const res = await api.sendToManagementCartable({
+        targetType: 'SUBMISSION',
+        id: selectedSub.id,
+        sent: true,
+      });
+      const updated = res.item as CustomFormSubmission;
+      setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setSelectedSub(updated);
+      setSubFeedback('پرونده با موفقیت در کارتابل مدیریت ثبت و ارسال شد.');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'خطا در ارسال به کارتابل مدیریت');
+    } finally {
+      setSendingCartableSub(false);
+    }
   };
 
   const handleUpdateSubmission = async () => {
@@ -481,17 +530,28 @@ export const FormsTab: React.FC<FormsTabProps> = ({
       parsedBudget = candidate;
     }
 
+    let parsedApprovedAmount: number | undefined = undefined;
+    if (canApproveAmount) {
+      const candidateApp = parseBudgetInputNumber(subApprovedAmountInput);
+      if (candidateApp !== null && Number.isNaN(candidateApp)) {
+        setErrorMsg('مبلغ مصوب باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
+      }
+      parsedApprovedAmount = candidateApp === null ? 0 : candidateApp;
+    }
+
     setSavingSub(true);
     setSubFeedback('');
     setErrorMsg('');
     try {
       const hasMsg = Boolean(subExpertMsgInput.trim());
       const updated = await api.updateFormSubmission(selectedSub.id, {
-        status: canDecideSub ? subStatusInput : undefined,
-        note: canDecideSub ? subNoteInput : undefined,
+        status: canDecideSub || canApproveAmount ? subStatusInput : undefined,
+        note: canDecideSub || canApproveAmount ? subNoteInput : undefined,
         inspectionStatus: canEditInspection ? subInspectionInput : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
         proposedBudgetNote: canEditProposedBudget ? (subProposedBudgetNoteInput.trim() || null) : undefined,
+        approvedAmount: canApproveAmount ? parsedApprovedAmount : undefined,
         expertMessage: canNotifyAny || canDecideSub ? subExpertMsgInput : undefined,
         sendSms: canDecideSub ? subSendSms : false,
         sendInApp: canSendBell && hasMsg ? subSendInApp : false,
@@ -1453,6 +1513,13 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                 onChange={setPrintConfig}
               />
 
+              {/* Dedicated Per-Form Management Alert Settings */}
+              <FormManagementAlertSettingsSection
+                value={managementAlertConfig}
+                formTitle={title.trim()}
+                onChange={setManagementAlertConfig}
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
@@ -1596,14 +1663,10 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                                 </span>
                               )}
                             </div>
-                            {sub.proposedBudgetNote && (
-                              <p
-                                title={sub.proposedBudgetNote}
-                                className="text-[10px] text-slate-500 line-clamp-1"
-                              >
-                                توضیحات بودجه: {sub.proposedBudgetNote}
-                              </p>
-                            )}
+                            <BudgetNoteHoverCell
+                              note={sub.proposedBudgetNote}
+                              budget={sub.proposedBudget}
+                            />
                             {previewItem && (
                               <p className="text-[11px] text-slate-600 truncate">
                                 {previewItem.label}: {previewItem.value}
@@ -1658,7 +1721,32 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {canSendToCartable && (
+                            <button
+                              type="button"
+                              disabled={sendingCartableSub}
+                              onClick={handleSendSubToCartable}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                                selectedSub.sentToManagement
+                                  ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                              }`}
+                            >
+                              {selectedSub.sentToManagement ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {sendingCartableSub
+                                  ? 'در حال ارسال...'
+                                  : selectedSub.sentToManagement
+                                  ? 'ارسال‌شده به کارتابل مدیریت'
+                                  : 'ارسال در کارتابل مدیریت'}
+                              </span>
+                            </button>
+                          )}
                           {(() => {
                             const pCfg = parseFormPrintConfig(
                               viewingForm.printConfig,
@@ -1702,12 +1790,12 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                         </div>
                       )}
 
-                      {/* Review Status, Field Inspection, Proposed Budget & Expert Message Controls */}
-                      {(canDecideSub || canEditInspection || canEditProposedBudget || canNotifyAny) && (
+                      {/* Review Status, Field Inspection, Proposed Budget, Approved Amount & Expert Message Controls */}
+                      {(canDecideSub || canApproveAmount || canEditInspection || canEditProposedBudget || canNotifyAny) && (
                       <div className="pt-3 border-t border-slate-200 space-y-3">
-                        {(canDecideSub || canEditInspection || canEditProposedBudget) && (
+                        {(canDecideSub || canApproveAmount || canEditInspection || canEditProposedBudget) && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            {canDecideSub && (
+                            {(canDecideSub || canApproveAmount) && (
                               <div>
                                 <label className="block font-semibold text-slate-700 mb-1">وضعیت بررسی</label>
                                 <select
@@ -1797,7 +1885,44 @@ export const FormsTab: React.FC<FormsTabProps> = ({
                                 </div>
                               </div>
                             )}
-                            {canDecideSub && (
+                            {canApproveAmount && (
+                              <div>
+                                <label className="block font-semibold text-amber-900 mb-1">
+                                  مبلغ مصوب مدیریت (تومان)
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={subApprovedAmountInput}
+                                  onChange={(e) =>
+                                    setSubApprovedAmountInput(
+                                      formatBudgetInputWithCommas(e.target.value)
+                                    )
+                                  }
+                                  placeholder="مثلاً 10,000,000"
+                                  className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-amber-500 font-bold"
+                                />
+                                {(() => {
+                                  const n = Number(
+                                    toEnglishDigits(subApprovedAmountInput).replace(/,/g, '').trim()
+                                  );
+                                  if (
+                                    subApprovedAmountInput.trim() !== '' &&
+                                    !isNaN(n) &&
+                                    isFinite(n) &&
+                                    n > 0
+                                  ) {
+                                    return (
+                                      <span className="block text-[10px] text-amber-800 font-semibold mt-1">
+                                        معادل: {numberToPersianWords(Math.round(n))}
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+                              </div>
+                            )}
+                            {(canDecideSub || canApproveAmount) && (
                               <div>
                                 <label className="block font-semibold text-slate-700 mb-1">
                                   یادداشت کوتاه وضعیت (نمایش در استعلام)
@@ -1993,6 +2118,7 @@ export const FormsTab: React.FC<FormsTabProps> = ({
           statusLabel={CUSTOM_FORM_STATUS_LABELS[selectedSub.status] || selectedSub.status}
           inspectionStatus={selectedSub.inspectionStatus}
           proposedBudget={selectedSub.proposedBudget}
+          approvedAmount={selectedSub.approvedAmount}
           note={selectedSub.note}
           beneficiaryInfo={selectedSub.beneficiary}
           rows={buildCustomSubmissionPrintableRows(viewingForm.fields, selectedSub.data)}

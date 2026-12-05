@@ -66,13 +66,17 @@ model BeneficiaryRequest {
   note             String?
   approvedDate     String?
   approvedBy       String?
-  inspectionStatus   String   @default("انجام نشده")
+  inspectionStatus   String    @default("انجام نشده")
   proposedBudget     Float?
   proposedBudgetNote String?
-  customFields       String   @default("[]")
-  beneficiaryId    String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  sentToManagement   Boolean   @default(false)
+  sentToManagementAt DateTime?
+  sentToManagementBy String?
+  managementNote     String?
+  customFields       String    @default("[]")
+  beneficiaryId      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 }
 
 model Program {
@@ -255,6 +259,7 @@ model CustomForm {
   smsRules                String                 @default("[]")
   fields                  String                 @default("[]")
   printConfig             String                 @default("")
+  managementAlertConfig   String                 @default("")
   submissions             CustomFormSubmission[]
   createdAt               DateTime               @default(now())
   updatedAt               DateTime               @updatedAt
@@ -275,11 +280,18 @@ model CustomFormSubmission {
   inspectionStatus   String              @default("انجام نشده")
   proposedBudget     Float?
   proposedBudgetNote String?
+  approvedAmount     Float               @default(0)
+  approvedDate       String?
+  approvedBy         String?
+  sentToManagement   Boolean             @default(false)
+  sentToManagementAt DateTime?
+  sentToManagementBy String?
+  managementNote     String?
   expertMessage      String?
-  expertMessageAt  DateTime?
-  expertMessageBy  String?
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  expertMessageAt    DateTime?
+  expertMessageBy    String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 }
 
 model BeneficiaryAccount {

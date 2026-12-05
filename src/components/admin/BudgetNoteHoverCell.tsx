@@ -10,7 +10,7 @@ interface BudgetNoteHoverCellProps {
 
 export const BudgetNoteHoverCell: React.FC<BudgetNoteHoverCellProps> = ({ note, budget }) => {
   const cleanNote = String(note || '').trim();
-  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number; placement: 'top' | 'bottom' }>({
@@ -71,28 +71,29 @@ export const BudgetNoteHoverCell: React.FC<BudgetNoteHoverCellProps> = ({ note, 
   }, []);
 
   if (!cleanNote) {
-    return <span className="text-slate-400">—</span>;
+    return null;
   }
 
   return (
     <>
-      <div
-        ref={triggerRef}
-        tabIndex={0}
-        onMouseEnter={handleOpen}
-        onMouseLeave={scheduleClose}
-        onFocus={handleOpen}
-        onBlur={scheduleClose}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (open) setOpen(false);
-          else handleOpen();
-        }}
-        className="w-[160px] max-w-[165px] min-w-[130px] cursor-help rounded-lg px-2 py-1 hover:bg-indigo-50/80 transition focus:outline-none focus:ring-2 focus:ring-indigo-300"
-      >
-        <p className="text-[11px] text-slate-700 leading-relaxed whitespace-pre-wrap break-words line-clamp-2">
-          {cleanNote}
-        </p>
+      <div className="mt-1">
+        <button
+          ref={triggerRef}
+          type="button"
+          onMouseEnter={handleOpen}
+          onMouseLeave={scheduleClose}
+          onFocus={handleOpen}
+          onBlur={scheduleClose}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (open) setOpen(false);
+            else handleOpen();
+          }}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/90 text-[10px] font-bold cursor-help transition focus:outline-none focus:ring-2 focus:ring-amber-300"
+        >
+          <FileText className="w-3 h-3 text-amber-600 shrink-0" />
+          <span>توضیحات مهم</span>
+        </button>
       </div>
 
       {open &&

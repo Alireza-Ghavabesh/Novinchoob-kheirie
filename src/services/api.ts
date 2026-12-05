@@ -10,8 +10,11 @@ import {
   CustomFormSubmission,
   FinanceSummary,
   LoginPortal,
+  ManagementAlertSendResult,
+  ManagementCartableResponse,
   PasswordResetRecord,
   Program,
+  StaffPushTarget,
   StaffUser,
   SmsConfig,
   SmsRule,
@@ -779,6 +782,11 @@ export const api = {
       inspectionStatus?: string | null;
       proposedBudget?: number | null;
       proposedBudgetNote?: string | null;
+      approvedAmount?: number;
+      approvedDate?: string | null;
+      approvedBy?: string | null;
+      sentToManagement?: boolean;
+      managementNote?: string | null;
       expertMessage?: string | null;
       sendSms?: boolean;
       sendInApp?: boolean;
@@ -793,6 +801,53 @@ export const api = {
       body: JSON.stringify(data),
     });
     return parseJsonOrThrow<CustomFormSubmission>(res, 'خطا در به‌روزرسانی پاسخ');
+  },
+  getStaffPushTargets: async (): Promise<StaffPushTarget[]> => {
+    const res = await authFetch('/api/staff/push-targets');
+    return parseJsonOrThrow<StaffPushTarget[]>(res, 'خطا در دریافت لیست کاربران کادر');
+  },
+  getManagementCartable: async (): Promise<ManagementCartableResponse> => {
+    const res = await authFetch('/api/management-cartable');
+    return parseJsonOrThrow<ManagementCartableResponse>(res, 'خطا در دریافت کارتابل مدیریت');
+  },
+  sendToManagementCartable: async (payload: {
+    targetType: 'REQUEST' | 'SUBMISSION';
+    id: number;
+    sent?: boolean;
+    managementNote?: string | null;
+  }): Promise<{ targetType: 'REQUEST' | 'SUBMISSION'; item: any }> => {
+    const res = await authFetch('/api/management-cartable/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseJsonOrThrow(res, 'خطا در ارسال به کارتابل مدیریت');
+  },
+  approveManagementCartableItem: async (payload: {
+    targetType: 'REQUEST' | 'SUBMISSION';
+    id: number;
+    approvedAmount: number;
+    status?: string;
+    note?: string | null;
+    managementNote?: string | null;
+  }): Promise<{ targetType: 'REQUEST' | 'SUBMISSION'; item: any }> => {
+    const res = await authFetch('/api/management-cartable/approve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseJsonOrThrow(res, 'خطا در تصویب مبلغ در کارتابل مدیریت');
+  },
+  sendFormManagementAlert: async (
+    formKey: string,
+    payload?: { extraNote?: string }
+  ): Promise<ManagementAlertSendResult> => {
+    const res = await authFetch(`/api/forms/${encodeURIComponent(formKey)}/management-alert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    });
+    return parseJsonOrThrow<ManagementAlertSendResult>(res, 'خطا در ارسال اعلان به مدیریت');
   },
   sendBeneficiaryNotification: async (data: {
     requestId?: number;

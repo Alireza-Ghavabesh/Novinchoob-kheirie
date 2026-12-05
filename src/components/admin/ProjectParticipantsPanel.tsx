@@ -150,6 +150,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [editInspectionStatus, setEditInspectionStatus] = useState('انجام نشده');
   const [editProposedBudget, setEditProposedBudget] = useState('');
   const [editProposedBudgetNote, setEditProposedBudgetNote] = useState('');
+  const [editApprovedAmount, setEditApprovedAmount] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editExpertMsg, setEditExpertMsg] = useState('');
   const [detailSendInApp, setDetailSendInApp] = useState(true);
@@ -157,6 +158,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [detailSmsTemplateId, setDetailSmsTemplateId] = useState<number | ''>('');
   const [detailSendPush, setDetailSendPush] = useState(false);
   const [detailSaving, setDetailSaving] = useState(false);
+  const [sendingCartableDetail, setSendingCartableDetail] = useState(false);
   const [detailFeedback, setDetailFeedback] = useState('');
   const [printingDetail, setPrintingDetail] = useState(false);
 
@@ -190,6 +192,8 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
   const [rulesFeedback, setRulesFeedback] = useState('');
 
   const canDecide = hasPermission(currentUser, 'decideInbox') || hasPermission(currentUser, 'decideProg');
+  const canApproveAmount = hasPermission(currentUser, 'approveManagementCartable') || canDecide;
+  const canSendToCartable = hasPermission(currentUser, 'sendToManagementCartable') || canDecide;
   const canEditInspection = hasPermission(currentUser, 'editInspectionStatus') || canDecide;
   const canEditProposedBudget = hasPermission(currentUser, 'editProposedBudget') || canDecide;
   const canDelete = hasPermission(currentUser, 'deleteInbox') || hasPermission(currentUser, 'decideProg');
@@ -314,6 +318,11 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     setEditInspectionStatus(sub.inspectionStatus || defaultInsp);
     setEditProposedBudget(formatBudgetInputWithCommas(sub.proposedBudget));
     setEditProposedBudgetNote(sub.proposedBudgetNote || '');
+    setEditApprovedAmount(
+      sub.approvedAmount && sub.approvedAmount > 0
+        ? formatBudgetInputWithCommas(sub.approvedAmount)
+        : ''
+    );
     setEditNote(sub.note || '');
     setEditExpertMsg(sub.expertMessage || '');
     setDetailSendInApp(canBell);
@@ -321,6 +330,27 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
     setDetailSmsTemplateId(activeSmsTemplates[0]?.id || '');
     setDetailSendPush(false);
     setDetailFeedback('');
+  };
+
+  const handleSendDetailToCartable = async () => {
+    if (!detailSub) return;
+    setSendingCartableDetail(true);
+    setDetailFeedback('');
+    try {
+      const res = await api.sendToManagementCartable({
+        targetType: 'SUBMISSION',
+        id: detailSub.id,
+        sent: true,
+      });
+      const updated = res.item as CustomFormSubmission;
+      setParticipants((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      setDetailSub(updated);
+      setDetailFeedback('پرونده با موفقیت در کارتابل مدیریت ثبت و ارسال شد.');
+    } catch (err: any) {
+      setDetailFeedback(err.message || 'خطا در ارسال به کارتابل مدیریت');
+    } finally {
+      setSendingCartableDetail(false);
+    }
   };
 
   const handleSaveDetail = async (e: React.FormEvent) => {
@@ -341,15 +371,26 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
       parsedBudget = candidate;
     }
 
+    let parsedApprovedAmount: number | undefined = undefined;
+    if (canApproveAmount) {
+      const candidateApp = parseBudgetInputNumber(editApprovedAmount);
+      if (candidateApp !== null && Number.isNaN(candidateApp)) {
+        setDetailFeedback('مبلغ مصوب باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
+      }
+      parsedApprovedAmount = candidateApp === null ? 0 : candidateApp;
+    }
+
     setDetailSaving(true);
     setDetailFeedback('');
     try {
       const updated = await api.updateFormSubmission(detailSub.id, {
-        status: canDecide ? editStatus : undefined,
-        note: canDecide ? editNote : undefined,
+        status: canDecide || canApproveAmount ? editStatus : undefined,
+        note: canDecide || canApproveAmount ? editNote : undefined,
         inspectionStatus: canEditInspection ? editInspectionStatus : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
         proposedBudgetNote: canEditProposedBudget ? (editProposedBudgetNote.trim() || null) : undefined,
+        approvedAmount: canApproveAmount ? parsedApprovedAmount : undefined,
         expertMessage: canNotifyAny || canDecide ? editExpertMsg : undefined,
         sendInApp: canBell && detailSendInApp && Boolean(editExpertMsg.trim()),
         sendDirectSms: canSms && detailSendSms,
@@ -1042,7 +1083,6 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                       <th className="p-3 font-bold">وضعیت</th>
                       <th className="p-3 font-bold">بازرسی میدانی</th>
                       <th className="p-3 font-bold">بودجه پیشنهادی</th>
-                      <th className="p-3 font-bold">توضیحات</th>
                       <th className="p-3 font-bold">تاریخ ثبت</th>
                       <th className="p-3 font-bold text-center">عملیات</th>
                     </tr>
@@ -1117,15 +1157,15 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                             </span>
                           </td>
                           <td className="p-3 whitespace-nowrap">
-                            {sub.proposedBudget !== null && sub.proposedBudget !== undefined ? (
-                              <span className="font-bold text-emerald-800">
-                                {formatToman(sub.proposedBudget)} تومان
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">ثبت نشده</span>
-                            )}
-                          </td>
-                          <td className="p-3 align-top">
+                            <div>
+                              {sub.proposedBudget !== null && sub.proposedBudget !== undefined ? (
+                                <span className="font-bold text-emerald-800">
+                                  {formatToman(sub.proposedBudget)} تومان
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">ثبت نشده</span>
+                              )}
+                            </div>
                             <BudgetNoteHoverCell
                               note={sub.proposedBudgetNote}
                               budget={sub.proposedBudget}
@@ -1602,11 +1642,11 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                 </div>
 
               {/* Status & Direct Notification Form */}
-              {(canDecide || canEditInspection || canEditProposedBudget || canNotifyAny) ? (
+              {(canDecide || canApproveAmount || canEditInspection || canEditProposedBudget || canNotifyAny) ? (
                 <form onSubmit={handleSaveDetail} className="space-y-4 pt-4 border-t border-slate-200">
-                  {(canDecide || canEditInspection || canEditProposedBudget) && (
+                  {(canDecide || canApproveAmount || canEditInspection || canEditProposedBudget) && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {canDecide && (
+                      {(canDecide || canApproveAmount) && (
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت ثبت‌نام</label>
                           <select
@@ -1688,7 +1728,44 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                           </div>
                         </div>
                       )}
-                      {canDecide && (
+                      {canApproveAmount && (
+                        <div>
+                          <label className="block text-xs font-bold text-amber-900 mb-1">
+                            مبلغ مصوب مدیریت (تومان)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={editApprovedAmount}
+                            onChange={(e) =>
+                              setEditApprovedAmount(
+                                formatBudgetInputWithCommas(e.target.value)
+                              )
+                            }
+                            placeholder="مثلاً 10,000,000"
+                            className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-xs font-bold outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-amber-500"
+                          />
+                          {(() => {
+                            const n = Number(
+                              toEnglishDigits(editApprovedAmount).replace(/,/g, '').trim()
+                            );
+                            if (
+                              editApprovedAmount.trim() !== '' &&
+                              !isNaN(n) &&
+                              isFinite(n) &&
+                              n > 0
+                            ) {
+                              return (
+                                <span className="block text-[10px] text-amber-800 font-semibold mt-1">
+                                  معادل: {numberToPersianWords(Math.round(n))}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                      )}
+                      {(canDecide || canApproveAmount) && (
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1">یادداشت داخلی کارشناس</label>
                           <input
@@ -1782,6 +1859,31 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                   )}
 
                   <div className="flex flex-wrap justify-end gap-2 pt-2">
+                    {canSendToCartable && (
+                      <button
+                        type="button"
+                        disabled={sendingCartableDetail}
+                        onClick={handleSendDetailToCartable}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                          detailSub.sentToManagement
+                            ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                            : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                        }`}
+                      >
+                        {detailSub.sentToManagement ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
+                        <span>
+                          {sendingCartableDetail
+                            ? 'در حال ارسال...'
+                            : detailSub.sentToManagement
+                            ? 'ارسال‌شده به کارتابل مدیریت'
+                            : 'ارسال در کارتابل مدیریت'}
+                        </span>
+                      </button>
+                    )}
                     {(() => {
                       const matchedForm = forms.find((f) => f.id === detailSub.formId);
                       const pCfg = parseFormPrintConfig(
@@ -1820,34 +1922,66 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
                   </div>
                 </form>
               ) : (
-                <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-200">
-                  {(() => {
-                    const matchedForm = forms.find((f) => f.id === detailSub.formId);
-                    const pCfg = parseFormPrintConfig(
-                      matchedForm?.printConfig,
-                      matchedForm?.title
-                        ? `حواله رسمی و برگ مشخصات ${matchedForm.title}`
-                        : `حواله رسمی و برگ مشخصات ${currentProgram.title}`
-                    );
-                    if (!pCfg.enabled) return null;
-                    return (
+                <div className="space-y-2 pt-3 border-t border-slate-200">
+                  {detailFeedback && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                      {detailFeedback}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {canSendToCartable && (
                       <button
                         type="button"
-                        onClick={() => setPrintingDetail(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                        disabled={sendingCartableDetail}
+                        onClick={handleSendDetailToCartable}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                          detailSub.sentToManagement
+                            ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                            : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                        }`}
                       >
-                        <Printer className="w-4 h-4 text-amber-300" />
-                        <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                        {detailSub.sentToManagement ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
+                        <span>
+                          {sendingCartableDetail
+                            ? 'در حال ارسال...'
+                            : detailSub.sentToManagement
+                            ? 'ارسال‌شده به کارتابل مدیریت'
+                            : 'ارسال در کارتابل مدیریت'}
+                        </span>
                       </button>
-                    );
-                  })()}
-                  <button
-                    type="button"
-                    onClick={() => setDetailSub(null)}
-                    className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
-                  >
-                    بستن
-                  </button>
+                    )}
+                    {(() => {
+                      const matchedForm = forms.find((f) => f.id === detailSub.formId);
+                      const pCfg = parseFormPrintConfig(
+                        matchedForm?.printConfig,
+                        matchedForm?.title
+                          ? `حواله رسمی و برگ مشخصات ${matchedForm.title}`
+                          : `حواله رسمی و برگ مشخصات ${currentProgram.title}`
+                      );
+                      if (!pCfg.enabled) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setPrintingDetail(true)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4 text-amber-300" />
+                          <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                        </button>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => setDetailSub(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                    >
+                      بستن
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -2061,6 +2195,7 @@ export const ProjectParticipantsPanel: React.FC<ProjectParticipantsPanelProps> =
               statusLabel={CUSTOM_FORM_STATUS_LABELS[detailSub.status] || detailSub.status}
               inspectionStatus={detailSub.inspectionStatus}
               proposedBudget={detailSub.proposedBudget}
+              approvedAmount={detailSub.approvedAmount}
               note={detailSub.note}
               beneficiaryInfo={detailSub.beneficiary}
               rows={buildCustomSubmissionPrintableRows(matchedForm?.fields, detailSub.data)}

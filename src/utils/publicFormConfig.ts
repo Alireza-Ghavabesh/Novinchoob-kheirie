@@ -127,6 +127,16 @@ export interface FormPrintConfig {
   signatureBoxes: PrintSignatureBox[];
 }
 
+export interface FormManagementAlertConfig {
+  enabled: boolean;
+  buttonLabel: string;
+  smsEnabled: boolean;
+  smsNumbers: string;
+  pushEnabled: boolean;
+  pushUsernames: string[];
+  messageTemplate: string;
+}
+
 export interface PublicFormSchema {
   title: string;
   description: string;
@@ -143,6 +153,7 @@ export interface PublicFormSchema {
   inspectionOptions?: string[];
   customFields: CustomFormField[];
   printConfig?: FormPrintConfig;
+  managementAlertConfig?: FormManagementAlertConfig;
 }
 
 export interface SubmittedFileItem {
@@ -441,6 +452,58 @@ export function parseFormPrintConfig(
       ? Array.from(new Set(obj.includedFileFieldIds.map((x: any) => String(x)).filter(Boolean)))
       : [],
     signatureBoxes,
+  };
+}
+
+export function createDefaultFormManagementAlertConfig(
+  formTitle = ''
+): FormManagementAlertConfig {
+  const label = formTitle ? `فرم «${formTitle}»` : '{formTitle}';
+  return {
+    enabled: false,
+    buttonLabel: 'ارسال اعلان به مدیریت',
+    smsEnabled: true,
+    smsNumbers: '',
+    pushEnabled: false,
+    pushUsernames: [],
+    messageTemplate: `مدیر محترم؛ پرونده‌های آماده ${label} ({cartableCount} مورد در کارتابل مدیریت) جهت بررسی و تصویب نهایی آماده مشاهده است.\n{instName}`,
+  };
+}
+
+export function parseFormManagementAlertConfig(
+  raw: any,
+  formTitle = ''
+): FormManagementAlertConfig {
+  const fallback = createDefaultFormManagementAlertConfig(formTitle);
+  let obj: any = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return fallback;
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return fallback;
+  }
+
+  return {
+    enabled: Boolean(obj.enabled),
+    buttonLabel:
+      typeof obj.buttonLabel === 'string' && obj.buttonLabel.trim()
+        ? obj.buttonLabel.trim()
+        : fallback.buttonLabel,
+    smsEnabled: obj.smsEnabled !== false,
+    smsNumbers: typeof obj.smsNumbers === 'string' ? obj.smsNumbers.trim() : '',
+    pushEnabled: Boolean(obj.pushEnabled),
+    pushUsernames: Array.isArray(obj.pushUsernames)
+      ? Array.from(new Set(obj.pushUsernames.map((x: any) => String(x || '').trim()).filter(Boolean)))
+      : [],
+    messageTemplate:
+      typeof obj.messageTemplate === 'string' && obj.messageTemplate.trim()
+        ? obj.messageTemplate
+        : fallback.messageTemplate,
   };
 }
 
@@ -842,15 +905,17 @@ export function parsePublicFormSchema(raw?: string | null): PublicFormSchema {
       inspectionOptions: [...DEFAULT_INSPECTION_OPTIONS],
       customFields: [],
       printConfig: createDefaultFormPrintConfig('حواله رسمی و برگ مصوبه کمیسیون مددکاری'),
+      managementAlertConfig: createDefaultFormManagementAlertConfig('فرم درخواست عمومی'),
     };
   }
   try {
     const parsed = JSON.parse(raw);
+    const resolvedTitle =
+      typeof parsed?.title === 'string' && parsed.title.trim()
+        ? parsed.title.trim()
+        : DEFAULT_PUBLIC_FORM_SCHEMA.title;
     return {
-      title:
-        typeof parsed?.title === 'string' && parsed.title.trim()
-          ? parsed.title.trim()
-          : DEFAULT_PUBLIC_FORM_SCHEMA.title,
+      title: resolvedTitle,
       description:
         typeof parsed?.description === 'string'
           ? parsed.description
@@ -895,6 +960,10 @@ export function parsePublicFormSchema(raw?: string | null): PublicFormSchema {
         parsed?.printConfig,
         'حواله رسمی و برگ مصوبه کمیسیون مددکاری'
       ),
+      managementAlertConfig: parseFormManagementAlertConfig(
+        parsed?.managementAlertConfig,
+        resolvedTitle
+      ),
     };
   } catch {
     return {
@@ -906,6 +975,7 @@ export function parsePublicFormSchema(raw?: string | null): PublicFormSchema {
       inspectionOptions: [...DEFAULT_INSPECTION_OPTIONS],
       customFields: [],
       printConfig: createDefaultFormPrintConfig('حواله رسمی و برگ مصوبه کمیسیون مددکاری'),
+      managementAlertConfig: createDefaultFormManagementAlertConfig('فرم درخواست عمومی'),
     };
   }
 }

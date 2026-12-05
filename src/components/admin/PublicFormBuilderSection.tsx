@@ -38,6 +38,7 @@ import {
 } from '../../utils/publicFormConfig';
 import { FormFieldsEditor } from './FormFieldsEditor';
 import { FormPrintSettingsSection } from './FormPrintSettingsSection';
+import { FormManagementAlertSettingsSection } from './FormManagementAlertSettingsSection';
 
 interface PublicFormBuilderSectionProps {
   config: AppConfig | null;
@@ -1221,6 +1222,16 @@ export const PublicFormBuilderSection: React.FC<PublicFormBuilderSectionProps> =
         availableFields={getPublicFormPrintableFields(schema)}
         onChange={(nextPrintConfig) =>
           setSchema((prev) => ({ ...prev, printConfig: nextPrintConfig }))
+        }
+      />
+
+      {/* 6. Management Alert Button & SMS/Push Settings */}
+      <FormManagementAlertSettingsSection
+        sectionNumberLabel="۶."
+        value={schema.managementAlertConfig}
+        formTitle={schema.title}
+        onChange={(nextAlertConfig) =>
+          setSchema((prev) => ({ ...prev, managementAlertConfig: nextAlertConfig }))
         }
       />
 

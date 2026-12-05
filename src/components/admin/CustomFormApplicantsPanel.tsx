@@ -20,6 +20,7 @@ import {
   Layers,
   ClipboardList,
   Printer,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   AppConfig,
@@ -54,6 +55,7 @@ import { TablePagination } from './TablePagination';
 import { MergedFormFieldsView } from './MergedFormFieldsView';
 import { PrintVoucherSheet, buildCustomSubmissionPrintableRows } from './PrintVoucherSheet';
 import { BudgetNoteHoverCell } from './BudgetNoteHoverCell';
+import { ManagementAlertButton } from './ManagementAlertModal';
 
 interface CustomFormApplicantsPanelProps {
   form: CustomForm;
@@ -146,6 +148,9 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
 }) => {
   const canDecide =
     hasPermission(currentUser, 'decideInbox') || hasPermission(currentUser, 'manageForms');
+  const canApproveAmount = hasPermission(currentUser, 'approveManagementCartable') || canDecide;
+  const canSendToCartable = hasPermission(currentUser, 'sendToManagementCartable') || canDecide;
+  const canSendManagementAlert = hasPermission(currentUser, 'sendManagementAlert') || canDecide;
   const canEditInspection = hasPermission(currentUser, 'editInspectionStatus') || canDecide;
   const canEditProposedBudget = hasPermission(currentUser, 'editProposedBudget') || canDecide;
   const canDelete =
@@ -171,11 +176,13 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
   const [subInspectionInput, setSubInspectionInput] = useState<string>('انجام نشده');
   const [subProposedBudgetInput, setSubProposedBudgetInput] = useState<string>('');
   const [subProposedBudgetNoteInput, setSubProposedBudgetNoteInput] = useState<string>('');
+  const [subApprovedAmountInput, setSubApprovedAmountInput] = useState<string>('');
   const [subNoteInput, setSubNoteInput] = useState('');
   const [subExpertMsgInput, setSubExpertMsgInput] = useState('');
   const [subSendInApp, setSubSendInApp] = useState(true);
   const [subSendDirectSms, setSubSendDirectSms] = useState(false);
   const [printingSub, setPrintingSub] = useState(false);
+  const [sendingCartableSub, setSendingCartableSub] = useState(false);
   const [subSmsTemplateId, setSubSmsTemplateId] = useState<number | ''>('');
   const [subSendPush, setSubSendPush] = useState(true);
   const [subSendRules, setSubSendRules] = useState(true);
@@ -292,6 +299,11 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
     );
     setSubProposedBudgetInput(formatBudgetInputWithCommas(sub.proposedBudget));
     setSubProposedBudgetNoteInput(sub.proposedBudgetNote || '');
+    setSubApprovedAmountInput(
+      sub.approvedAmount && sub.approvedAmount > 0
+        ? formatBudgetInputWithCommas(sub.approvedAmount)
+        : ''
+    );
     setSubNoteInput(sub.note || '');
     setSubExpertMsgInput(sub.expertMessage || '');
     setSubSendInApp(canSendBell);
@@ -301,6 +313,28 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
     setSubSendRules(true);
     setSubFeedback('');
     setSubError('');
+  };
+
+  const handleSendSubToCartable = async () => {
+    if (!selectedSub) return;
+    setSendingCartableSub(true);
+    setSubError('');
+    setSubFeedback('');
+    try {
+      const res = await api.sendToManagementCartable({
+        targetType: 'SUBMISSION',
+        id: selectedSub.id,
+        sent: true,
+      });
+      const updated = res.item as CustomFormSubmission;
+      setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setSelectedSub(updated);
+      setSubFeedback('پرونده با موفقیت در کارتابل مدیریت ثبت و ارسال شد.');
+    } catch (err: any) {
+      setSubError(err.message || 'خطا در ارسال به کارتابل مدیریت');
+    } finally {
+      setSendingCartableSub(false);
+    }
   };
 
   const handleSaveSubmissionReview = async () => {
@@ -320,17 +354,28 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
       parsedBudget = candidate;
     }
 
+    let parsedApprovedAmount: number | undefined = undefined;
+    if (canApproveAmount) {
+      const candidateApp = parseBudgetInputNumber(subApprovedAmountInput);
+      if (candidateApp !== null && Number.isNaN(candidateApp)) {
+        setSubError('مبلغ مصوب باید یک عدد معتبر و غیرمنفی باشد.');
+        return;
+      }
+      parsedApprovedAmount = candidateApp === null ? 0 : candidateApp;
+    }
+
     setSavingSub(true);
     setSubError('');
     setSubFeedback('');
     try {
       const hasMsg = Boolean(subExpertMsgInput.trim());
       const updated = await api.updateFormSubmission(selectedSub.id, {
-        status: canDecide ? subStatusInput : undefined,
-        note: canDecide ? subNoteInput : undefined,
+        status: canDecide || canApproveAmount ? subStatusInput : undefined,
+        note: canDecide || canApproveAmount ? subNoteInput : undefined,
         inspectionStatus: canEditInspection ? subInspectionInput : undefined,
         proposedBudget: canEditProposedBudget ? parsedBudget : undefined,
         proposedBudgetNote: canEditProposedBudget ? (subProposedBudgetNoteInput.trim() || null) : undefined,
+        approvedAmount: canApproveAmount ? parsedApprovedAmount : undefined,
         expertMessage: canNotifyAny || canDecide ? subExpertMsgInput : undefined,
         sendSms: canDecide ? subSendRules : false,
         sendInApp: canSendBell && hasMsg ? subSendInApp : false,
@@ -538,14 +583,26 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
             )}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={loadSubmissions}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition cursor-pointer shrink-0 self-start sm:self-center"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>بروزرسانی فهرست</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+          <ManagementAlertButton
+            formKey={form.id}
+            formTitle={form.title}
+            alertConfig={form.managementAlertConfig}
+            totalCount={submissions.length}
+            cartableCount={submissions.filter((s) => s.sentToManagement).length}
+            senderName={currentUser?.name || currentUser?.username || ''}
+            instName={config?.instName}
+            canSend={canSendManagementAlert}
+          />
+          <button
+            type="button"
+            onClick={loadSubmissions}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>بروزرسانی فهرست</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Cards (Matching Public Request Form style) */}
@@ -654,20 +711,19 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 <th className="py-3.5 px-4">وضعیت پرونده</th>
                 <th className="py-3.5 px-4">وضعیت بازرسی میدانی</th>
                 <th className="py-3.5 px-4">بودجه پیشنهادی</th>
-                <th className="py-3.5 px-4">توضیحات</th>
                 <th className="py-3.5 px-4 text-center">عملیات بررسی</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     در حال بارگذاری فهرست متقاضیان این فرم...
                   </td>
                 </tr>
               ) : filteredSubmissions.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     هیچ رکوردی با فیلترهای انتخاب‌شده برای این فرم یافت نشد.
                   </td>
                 </tr>
@@ -781,16 +837,15 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        {sub.proposedBudget !== null && sub.proposedBudget !== undefined ? (
-                          <span className="font-bold text-emerald-800">
-                            {formatToman(sub.proposedBudget)} تومان
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">ثبت نشده</span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-3 align-top">
+                        <div>
+                          {sub.proposedBudget !== null && sub.proposedBudget !== undefined ? (
+                            <span className="font-bold text-emerald-800">
+                              {formatToman(sub.proposedBudget)} تومان
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">ثبت نشده</span>
+                          )}
+                        </div>
                         <BudgetNoteHoverCell
                           note={sub.proposedBudgetNote}
                           budget={sub.proposedBudget}
@@ -907,11 +962,11 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                 </div>
 
             {/* Review & Notification Controls */}
-            {(canDecide || canEditInspection || canEditProposedBudget || canNotifyAny) && (
+            {(canDecide || canApproveAmount || canEditInspection || canEditProposedBudget || canNotifyAny) && (
               <div className="pt-4 border-t border-slate-200 space-y-3 text-xs">
-                {(canDecide || canEditInspection || canEditProposedBudget) && (
+                {(canDecide || canApproveAmount || canEditInspection || canEditProposedBudget) && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {canDecide && (
+                    {(canDecide || canApproveAmount) && (
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">وضعیت بررسی</label>
                         <select
@@ -1001,7 +1056,44 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                         </div>
                       </div>
                     )}
-                    {canDecide && (
+                    {canApproveAmount && (
+                      <div>
+                        <label className="block font-semibold text-amber-900 mb-1">
+                          مبلغ مصوب مدیریت (تومان)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={subApprovedAmountInput}
+                          onChange={(e) =>
+                            setSubApprovedAmountInput(
+                              formatBudgetInputWithCommas(e.target.value)
+                            )
+                          }
+                          placeholder="مثلاً 10,000,000"
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 outline-none font-mono dir-ltr text-right focus:ring-2 focus:ring-amber-500 font-bold"
+                        />
+                        {(() => {
+                          const n = Number(
+                            toEnglishDigits(subApprovedAmountInput).replace(/,/g, '').trim()
+                          );
+                          if (
+                            subApprovedAmountInput.trim() !== '' &&
+                            !isNaN(n) &&
+                            isFinite(n) &&
+                            n > 0
+                          ) {
+                            return (
+                              <span className="block text-[10px] text-amber-800 font-semibold mt-1">
+                                معادل: {numberToPersianWords(Math.round(n))}
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
+                    )}
+                    {(canDecide || canApproveAmount) && (
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
                           یادداشت کوتاه وضعیت
@@ -1157,6 +1249,31 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 justify-end">
+                    {canSendToCartable && (
+                      <button
+                        type="button"
+                        disabled={sendingCartableSub}
+                        onClick={handleSendSubToCartable}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 font-bold rounded-xl transition cursor-pointer disabled:opacity-50 ${
+                          selectedSub.sentToManagement
+                            ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                            : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                        }`}
+                      >
+                        {selectedSub.sentToManagement ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {sendingCartableSub
+                            ? 'در حال ارسال...'
+                            : selectedSub.sentToManagement
+                            ? 'ارسال‌شده به کارتابل مدیریت'
+                            : 'ارسال در کارتابل مدیریت'}
+                        </span>
+                      </button>
+                    )}
                     {(() => {
                       const pCfg = parseFormPrintConfig(
                         form.printConfig,
@@ -1195,32 +1312,70 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
               </div>
             )}
 
-            {!(canDecide || canEditInspection || canEditProposedBudget || canNotifyAny) && (
-              <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 text-xs">
-                {(() => {
-                  const pCfg = parseFormPrintConfig(
-                    form.printConfig,
-                    `حواله رسمی و برگ مشخصات ${form.title}`
-                  );
-                  if (!pCfg.enabled) return null;
-                  return (
+            {!(canDecide || canApproveAmount || canEditInspection || canEditProposedBudget || canNotifyAny) && (
+              <div className="pt-4 border-t border-slate-200 space-y-2 text-xs">
+                {subError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                    {subError}
+                  </div>
+                )}
+                {subFeedback && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold flex items-center gap-1.5">
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{subFeedback}</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {canSendToCartable && (
                     <button
                       type="button"
-                      onClick={() => setPrintingSub(true)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl transition cursor-pointer"
+                      disabled={sendingCartableSub}
+                      onClick={handleSendSubToCartable}
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 font-bold rounded-xl transition cursor-pointer disabled:opacity-50 ${
+                        selectedSub.sentToManagement
+                          ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                          : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                      }`}
                     >
-                      <Printer className="w-3.5 h-3.5 text-amber-300" />
-                      <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                      {selectedSub.sentToManagement ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {sendingCartableSub
+                          ? 'در حال ارسال...'
+                          : selectedSub.sentToManagement
+                          ? 'ارسال‌شده به کارتابل مدیریت'
+                          : 'ارسال در کارتابل مدیریت'}
+                      </span>
                     </button>
-                  );
-                })()}
-                <button
-                  type="button"
-                  onClick={() => setSelectedSub(null)}
-                  className="px-4 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold cursor-pointer"
-                >
-                  بستن
-                </button>
+                  )}
+                  {(() => {
+                    const pCfg = parseFormPrintConfig(
+                      form.printConfig,
+                      `حواله رسمی و برگ مشخصات ${form.title}`
+                    );
+                    if (!pCfg.enabled) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setPrintingSub(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl transition cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 text-amber-300" />
+                        <span>{pCfg.buttonLabel || 'چاپ حواله رسمی'}</span>
+                      </button>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSub(null)}
+                    className="px-4 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold cursor-pointer"
+                  >
+                    بستن
+                  </button>
+                </div>
               </div>
             )}
               </div>
@@ -1245,6 +1400,7 @@ export const CustomFormApplicantsPanel: React.FC<CustomFormApplicantsPanelProps>
           statusLabel={CUSTOM_FORM_STATUS_LABELS[selectedSub.status] || selectedSub.status}
           inspectionStatus={selectedSub.inspectionStatus}
           proposedBudget={selectedSub.proposedBudget}
+          approvedAmount={selectedSub.approvedAmount}
           note={selectedSub.note}
           beneficiaryInfo={selectedSub.beneficiary}
           rows={buildCustomSubmissionPrintableRows(form.fields, selectedSub.data)}
