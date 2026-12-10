@@ -1,3 +1,4 @@
+import { submittedReportValue, type ReportField, type ReportRow } from './src/utils/reportBuilder.ts';
 import 'dotenv/config';
 import express from 'express';
 import { PrismaClient } from '@prisma/client';
@@ -4908,6 +4909,54 @@ app.delete('/api/entities/:id', requireAuth, requirePerm('manageEntities', 'mana
   } catch (error) {
     res.status(500).json({ error: 'خطا در حذف موجودیت', details: String(error) });
   }
+});
+
+// Report builder: settings permission AND existing per-form scope are required.
+app.get('/api/reports/forms', requireAuth, requirePerm('manageSettings'), async (req: AuthenticatedRequest, res) => {
+  try {
+    const forms = await prisma.customForm.findMany({ orderBy: { createdAt: 'desc' } });
+    const config = await prisma.appConfig.findUnique({ where: { id: 1 } });
+    const schema = parsePublicFormSchema(config?.publicFormConfig);
+    const builtin = schema.builtin as unknown as Record<string, unknown>;
+    const builtinKeys = ['name', 'nid', 'phone', 'birthDate', 'guardian', 'dependents', 'housing', 'cat', 'requestedAmount', 'desc', 'address'];
+    const metadata: ReportField[] = [
+      { id: 'meta:trackingCode', label: 'کد پیگیری', numeric: false },
+      { id: 'meta:createdAt', label: 'تاریخ ثبت', numeric: false },
+      { id: 'meta:status', label: 'وضعیت', numeric: false },
+    ];
+    const toField = (f: any): ReportField => ({ id: `field:${f.id}`, label: f.label, numeric: ['number', 'currency'].includes(f.type) });
+    const result = forms.filter(f => userCanAccessForm(req.authUser, f.id)).map(f => {
+      const formatted = formatCustomFormRecord(f);
+      return { id: f.id, title: f.title, fields: [...metadata, ...formatted.fields.filter((field: any) => field.type !== 'section').map(toField)] };
+    });
+    if (userCanAccessForm(req.authUser, 'PUBLIC')) result.unshift({
+      id: 'PUBLIC', title: schema.title || 'فرم درخواست عمومی',
+      fields: [...metadata, ...builtinKeys.map(key => ({ id: `builtin:${key}`, label: String(builtin[`${key}Label`] || key), numeric: ['dependents', 'requestedAmount'].includes(key) })), ...schema.customFields.filter(f => f.type !== 'section').map(toField)],
+    });
+    res.json(result);
+  } catch (error) { res.status(500).json({ error: 'خطا در دریافت فرم‌های گزارش' }); }
+});
+app.get('/api/reports/forms/:id/rows', requireAuth, requirePerm('manageSettings'), async (req: AuthenticatedRequest, res) => {
+  try {
+    const id = req.params.id;
+    if (!userCanAccessForm(req.authUser, id)) return res.status(403).json({ error: 'شما مجوز گزارش‌گیری از این فرم را ندارید.' });
+    if (id !== 'PUBLIC' && !await prisma.customForm.findUnique({ where: { id } })) return res.status(404).json({ error: 'فرم یافت نشد.' });
+    const records = id === 'PUBLIC'
+      ? await prisma.beneficiaryRequest.findMany({ orderBy: { id: 'desc' } })
+      : await prisma.customFormSubmission.findMany({ where: { formId: id }, orderBy: { id: 'desc' } });
+    res.json(records.map((record: any) => {
+      const row: ReportRow = {
+        'meta:trackingCode': record.trackingCode,
+        'meta:createdAt': record.createdAt.toISOString(),
+        'meta:status': CUSTOM_FORM_STATUS_LABELS[record.status as keyof typeof CUSTOM_FORM_STATUS_LABELS] || record.status,
+      };
+      if (id === 'PUBLIC') for (const key of ['name', 'nid', 'phone', 'birthDate', 'guardian', 'dependents', 'housing', 'cat', 'requestedAmount', 'desc', 'address']) row[`builtin:${key}`] = record[key] ?? '';
+      let data: any[] = [];
+      try { data = JSON.parse((id === 'PUBLIC' ? record.customFields : record.data) || '[]'); } catch { /* Old malformed data is left blank. */ }
+      if (Array.isArray(data)) for (const field of data) if (field?.id) row[`field:${field.id}`] = submittedReportValue(field);
+      return row;
+    }));
+  } catch (error) { res.status(500).json({ error: 'خطا در دریافت رکوردهای گزارش' }); }
 });
 
 // Custom Forms CRUD & Public Submission

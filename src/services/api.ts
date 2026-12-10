@@ -712,6 +712,15 @@ export const api = {
     await parseJsonOrThrow(res, 'خطا در حذف موجودیت');
   },
 
+  getReportForms: async (): Promise<import('../utils/reportBuilder').ReportForm[]> => {
+    const res = await authFetch('/api/reports/forms');
+    return parseJsonOrThrow(res, 'خطا در دریافت فرم‌های گزارش');
+  },
+  getReportRows: async (id: string): Promise<import('../utils/reportBuilder').ReportRow[]> => {
+    const res = await authFetch(`/api/reports/forms/${encodeURIComponent(id)}/rows`);
+    return parseJsonOrThrow(res, 'خطا در دریافت رکوردهای گزارش');
+  },
+
   // Custom Form Builder & Submissions
   getForms: async (mode?: 'picker'): Promise<CustomForm[]> => {
     const query = mode === 'picker' ? '?for=picker' : '';

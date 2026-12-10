@@ -1,3 +1,4 @@
+import { ReportBuilderSection } from './ReportBuilderSection';
 import React, { useState } from 'react';
 import { AppConfig, Category, StaffUser } from '../../types';
 import {
@@ -521,6 +522,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-8">
+      <ReportBuilderSection />
       {/* Dedicated Access Links Manager (Beneficiary Login, Hidden Admin Login, Public Form) */}
       <form
         onSubmit={handleSaveAccessLinks}
