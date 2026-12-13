@@ -103,6 +103,11 @@ model Program {
   ownerId             String?
   ownerUsername       String?
   ownerName           String?
+  // ارسال پروژه به کارتابل مدیریت
+  sentToManagement     Boolean  @default(false)
+  sentToManagementAt   DateTime?
+  sentToManagementBy   String?
+  managementNote       String?
   customFields        String       @default("[]")
   fieldSchema         String       @default("")
   loginPortalId       String?

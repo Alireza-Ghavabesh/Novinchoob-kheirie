@@ -34,8 +34,6 @@ import {
   Layers,
   Trash2,
   Edit3,
-  Sliders,
-  Sparkles,
   X,
   CheckCircle,
   AlertTriangle,
@@ -49,6 +47,8 @@ import {
   Image as ImageIcon,
   Film,
   Shield,
+  Send,
+  ClipboardCheck,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import {
@@ -65,7 +65,6 @@ import {
   validateAndExtractCustomFields,
 } from '../DynamicFieldRenderer';
 import { FormFieldsEditor } from './FormFieldsEditor';
-import { ProgramFormBuilderSection } from './ProgramFormBuilderSection';
 import { ProjectParticipantsPanel } from './ProjectParticipantsPanel';
 import { ProjectStagesEditor } from './ProjectStagesEditor';
 import { ProjectWorkflowModal } from './ProjectWorkflowModal';
@@ -115,7 +114,28 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const canSubmitReport =
     hasPermission(currentUser, 'submitProgramReport') || canCreate || canReviewReports;
   const canViewParticipants = hasPermission(currentUser, 'viewProjectParticipants');
-  const canManageBuilder = hasPermission(currentUser, 'manageProgramBuilder');
+  const canSendProgramToCartable = hasPermission(currentUser, 'sendToManagementCartable');
+  const [sendingCartableProgId, setSendingCartableProgId] = useState<number | null>(null);
+
+  const handleSendProgramToCartable = async (p: Program, sent: boolean) => {
+    setSendingCartableProgId(p.id);
+    setErrorMsg('');
+    try {
+      const res = await api.sendProgramToCartable(p.id, sent);
+      setStatusMsg(
+        sent
+          ? `پروژه «${p.title}» به کارتابل مدیریت ارسال شد.`
+          : `پروژه «${p.title}» از کارتابل مدیریت خارج شد.`
+      );
+      setTimeout(() => setStatusMsg(''), 3500);
+      onRefresh();
+      void res;
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'خطا در ارسال پروژه به کارتابل مدیریت');
+    } finally {
+      setSendingCartableProgId(null);
+    }
+  };
 
   const programSchema = useMemo(
     () => parseProgramFormSchema(config?.programFormConfig),
@@ -123,7 +143,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   );
   const schemaDefaultStages = programSchema.defaultStages || DEFAULT_PROJECT_STAGES;
 
-  const [subTab, setSubTab] = useState<'list' | 'builder'>('list');
   const [internalParticipantsId, setInternalParticipantsId] = useState<number | null>(null);
   const effectiveParticipantsId =
     activeParticipantsProgramId !== undefined && onParticipantsProgramChange
@@ -156,8 +175,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [initialStageId, setInitialStageId] = useState<number>(schemaDefaultStages[0]?.id || 1);
   const [ownerUsernameInput, setOwnerUsernameInput] = useState('');
   const [hideBuiltinFields, setHideBuiltinFields] = useState(false);
-  const [instanceCustomFields, setInstanceCustomFields] = useState<CustomFormField[]>([]);
-  const [showInstanceFieldDesigner, setShowInstanceFieldDesigner] = useState(false);
   const [customValues, setCustomValues] = useState<DynamicFormValuesMap>({});
   const [modalError, setModalError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -186,18 +203,14 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     });
   };
 
+  // فیلدهای سفارشی پروژه فقط از «پروژه‌ساز» (تنظیمات مرکزی) می‌آیند، نه از داخل تعریف پروژه
   const activeModalCustomFields = useMemo(() => {
     const map = new Map<string, CustomFormField>();
-    if (!hideBuiltinFields) {
-      for (const f of programSchema.customFields) {
-        if (f.enabled !== false) map.set(f.id, f);
-      }
-    }
-    for (const f of instanceCustomFields) {
+    for (const f of programSchema.customFields) {
       if (f.enabled !== false) map.set(f.id, f);
     }
     return Array.from(map.values());
-  }, [hideBuiltinFields, programSchema.customFields, instanceCustomFields]);
+  }, [programSchema.customFields]);
 
   const allFilterStageTitles = useMemo(() => {
     const titles = new Set<string>();
@@ -255,9 +268,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setRegistrationFormIds([]);
     setProjectStages(initialStages);
     setInitialStageId(initialStages[0]?.id || 1);
-    setHideBuiltinFields(customOnlyMode);
-    setInstanceCustomFields([]);
-    setShowInstanceFieldDesigner(customOnlyMode);
+    setHideBuiltinFields(false);
     setCustomValues({});
     setShowQuickAddCat(false);
     setQuickCatName('');
@@ -295,9 +306,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setRegistrationFormIds(parseRegistrationFormIds(p.registrationFormIds));
     setProjectStages(pStages);
     setInitialStageId(p.pipelineStage || pStages[0]?.id || 1);
-    setHideBuiltinFields(Boolean(parsedInstance.hideBuiltinFields));
-    setInstanceCustomFields(JSON.parse(JSON.stringify(parsedInstance.fields || [])));
-    setShowInstanceFieldDesigner(parsedInstance.fields.length > 0);
+    setHideBuiltinFields(Boolean(parsedInstance.hideBuiltinFields)); // legacy فقط برای نمایش داده قدیمی
     setCustomValues(hydrateValuesFromSubmission(mergedFields, submittedCustom, entities));
     setShowQuickAddCat(false);
     setQuickCatName('');
@@ -369,17 +378,14 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setSubmitting(true);
     try {
       const selectedCat =
-        hideBuiltinFields || !b.showCat
+        !b.showCat
           ? cat.trim()
           : (cat || programCategories[0]?.name || '').trim();
 
+      // دیگر فیلد اختصاصی داخل تعریف پروژه ذخیره نمی‌شود؛
+      // در ویرایش، fieldSchema قبلی (legacy) دست‌نخورده می‌ماند تا داده قدیمی از دست نرود.
       const serializedFieldSchema =
-        hideBuiltinFields || instanceCustomFields.length > 0
-          ? JSON.stringify({
-              hideBuiltinFields,
-              fields: instanceCustomFields,
-            })
-          : '';
+        editingProg && editingProg.fieldSchema ? editingProg.fieldSchema : '';
 
       const cleanStages = projectStages.filter((s) => s.title.trim());
       if (cleanStages.length === 0) {
@@ -395,12 +401,12 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
       const payload: any = {
         title: title.trim(),
         cat: selectedCat,
-        requestedBudget: hideBuiltinFields || !b.showRequestedBudget ? 0 : requestedBudget,
-        volunteers: hideBuiltinFields || !b.showVolunteers ? 0 : volunteers,
-        roles: hideBuiltinFields || !b.showRoles ? '' : roles.trim(),
-        desc: hideBuiltinFields || !b.showDesc ? '' : desc.trim(),
-        startDate: hideBuiltinFields || !b.showStartDate ? '' : startDate.trim(),
-        endDate: hideBuiltinFields || !b.showEndDate ? '' : endDate.trim(),
+        requestedBudget: !b.showRequestedBudget ? 0 : requestedBudget,
+        volunteers: !b.showVolunteers ? 0 : volunteers,
+        roles: !b.showRoles ? '' : roles.trim(),
+        desc: !b.showDesc ? '' : desc.trim(),
+        startDate: !b.showStartDate ? '' : startDate.trim(),
+        endDate: !b.showEndDate ? '' : endDate.trim(),
         customFields: JSON.stringify(extractedCustomValues),
         fieldSchema: serializedFieldSchema,
         loginPortalId: loginPortalId || null,
@@ -470,52 +476,27 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Sub-Navigation Bar (Matching Form Builder) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl w-full lg:w-auto">
-          <button
-            type="button"
-            onClick={() => setSubTab('list')}
-            className={`flex-1 lg:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              subTab === 'list'
-                ? 'bg-white text-emerald-800 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Briefcase className="w-4 h-4 text-emerald-600" />
-            <span>طرح‌ها و پروژه‌ها ({toPersianDigits(programs.length)})</span>
-          </button>
-
-          {canManageBuilder && (
-            <button
-              type="button"
-              onClick={() => setSubTab('builder')}
-              className={`flex-1 lg:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                subTab === 'builder'
-                  ? 'bg-white text-emerald-800 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Sliders className="w-4 h-4 text-teal-600" />
-              <span>طراحی فیلدها و دسته‌بندی‌ها</span>
-            </button>
-          )}
+      {/* Header bar */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+            <Briefcase className="w-4.5 h-4.5" />
+          </div>
+          <div>
+            <h3 className="font-extrabold text-sm text-slate-900">
+              پروژه‌ها ({toPersianDigits(programs.length)})
+            </h3>
+            <p className="text-[10px] text-slate-500">
+              فهرست پروژه‌های مجاز شما؛ روی هر ردیف کلیک کنید تا روند و گزارش‌ها باز شود.
+            </p>
+          </div>
         </div>
 
-        {subTab === 'list' && canCreate && (
+        {canCreate && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => openCreateModal(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold rounded-xl transition cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-amber-600" />
-              <span>پروژه با فیلدهای دلخواه</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openCreateModal(false)}
+              onClick={() => openCreateModal()}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow transition cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -539,16 +520,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
         </div>
       )}
 
-      {subTab === 'builder' && canManageBuilder ? (
-        <ProgramFormBuilderSection
-          config={config}
-          programCategories={programCategories}
-          entities={entities}
-          onConfigUpdated={onConfigUpdated}
-          onRefreshCategories={onRefreshCategories}
-          onOpenEntitiesTab={onOpenFormBuilder}
-        />
-      ) : (
+      {(
         <>
           {/* Filter Controls */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-3">
@@ -864,6 +836,49 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                             </div>
                           )}
 
+                          {/* ارسال پروژه به کارتابل مدیریت (مثل فرم‌ساز) */}
+                          {canSendProgramToCartable && canViewProgram(p, currentUser) && (
+                            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <ClipboardCheck className="w-4 h-4 text-indigo-700 shrink-0" />
+                                <div>
+                                  <span className="block text-[11px] font-bold text-indigo-950">
+                                    {p.sentToManagement
+                                      ? 'این پروژه در کارتابل مدیریت ثبت شده است'
+                                      : 'ارسال این پروژه به کارتابل مدیریت'}
+                                  </span>
+                                  <span className="block text-[10px] text-indigo-700/80">
+                                    {p.sentToManagement
+                                      ? `ارجاع‌شده توسط ${p.sentToManagementBy || 'کارشناس'}`
+                                      : 'برای تصویب بودجه و صدور مصوبه در دفتر مدیریت'}
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={sendingCartableProgId === p.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSendProgramToCartable(p, !p.sentToManagement);
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                                  p.sentToManagement
+                                    ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
+                                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                }`}
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                <span>
+                                  {sendingCartableProgId === p.id
+                                    ? 'در حال ارسال...'
+                                    : p.sentToManagement
+                                    ? 'خروج از کارتابل مدیریت'
+                                    : 'ارسال به کارتابل مدیریت'}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+
                           {/* Inline workflow + full report chain */}
                           <ProjectWorkflowModal
                             inline
@@ -901,7 +916,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     {editingProg ? `ویرایش پروژه: ${editingProg.title}` : programSchema.formTitle}
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    می‌توانید از فیلدهای استاندارد پروژه استفاده کنید یا همین‌جا فیلدهای دلخواه اختصاصی برای این پروژه بسازید.
+                    فیلدهای این فرم را از بخش «پروژه‌ساز» تعریف کنید؛ اینجا فقط مقادیر پروژه را وارد می‌کنید.
                   </p>
                 </div>
                 <button
@@ -913,41 +928,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto p-6 space-y-5">
-
-            {/* Mode Switch: Standard + Custom vs Pure Custom Fields */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
-              <span className="text-[11px] font-bold text-slate-700 px-1">
-                ساختار فیلدهای این پروژه:
-              </span>
-              <div className="flex items-center gap-1.5 bg-slate-200/70 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setHideBuiltinFields(false)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                    !hideBuiltinFields
-                      ? 'bg-white text-emerald-800 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  فیلدهای استاندارد + سفارشی
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHideBuiltinFields(true);
-                    setShowInstanceFieldDesigner(true);
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer flex items-center gap-1 ${
-                    hideBuiltinFields
-                      ? 'bg-white text-amber-800 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                  <span>فقط فیلدهای دلخواه این پروژه</span>
-                </button>
-              </div>
-            </div>
 
             {modalError && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2">
@@ -973,7 +953,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
               </div>
 
               {/* Standard Configurable Fields */}
-              {!hideBuiltinFields && (
+              {(
                 <div className="space-y-3.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {b.showCat && (
@@ -1153,119 +1133,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                       />
                     </div>
                   )}
-                </div>
-              )}
-
-              {/* Optional Category in Custom-Only Mode */}
-              {hideBuiltinFields && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block font-semibold text-slate-700">
-                      {b.catLabel} (اختیاری)
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setShowQuickAddCat((prev) => !prev)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer"
-                    >
-                      <Tag className="w-3 h-3" />
-                      <span>{showQuickAddCat ? 'بستن' : '+ دسته جدید'}</span>
-                    </button>
-                  </div>
-                  {showQuickAddCat && (
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={quickCatName}
-                        onChange={(e) => setQuickCatName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleQuickAddCategory();
-                          }
-                        }}
-                        placeholder="نام دسته‌بندی جدید..."
-                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-emerald-400 bg-emerald-50/30 outline-none text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={addingQuickCat || !quickCatName.trim()}
-                        onClick={handleQuickAddCategory}
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] cursor-pointer disabled:opacity-50"
-                      >
-                        ثبت
-                      </button>
-                    </div>
-                  )}
-                  <select
-                    value={cat}
-                    onChange={(e) => setCat(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 outline-none bg-white focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="">— بدون دسته‌بندی —</option>
-                    {programCategories.map((c) => (
-                      <option key={c.id} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Per-Project Custom Fields Designer (Form Builder inside Project Modal) */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                <button
-                  type="button"
-                  onClick={() => setShowInstanceFieldDesigner((prev) => !prev)}
-                  className="w-full flex items-center justify-between gap-2 text-right cursor-pointer"
-                >
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-                    <div>
-                      <span className="font-bold text-slate-900 block">
-                        طراحی فیلدهای دلخواه اختصاصی این پروژه (
-                        {toPersianDigits(instanceCustomFields.length)} فیلد)
-                      </span>
-                      <span className="text-[11px] text-slate-500">
-                        دقیقاً مانند فرم‌ساز، فیلدهای اختصاصی همین پروژه را تعریف کنید و بلافاصله در پایین مقداردهی نمایید.
-                      </span>
-                    </div>
-                  </div>
-                  {showInstanceFieldDesigner ? (
-                    <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-                  )}
-                </button>
-
-                {showInstanceFieldDesigner && (
-                  <div className="pt-2 border-t border-slate-200">
-                    <FormFieldsEditor
-                      fields={instanceCustomFields}
-                      entities={entities}
-                      onChange={setInstanceCustomFields}
-                      emptyText="هنوز فیلد اختصاصی برای این پروژه اضافه نکرده‌اید. از بخش بالا نوع فیلد را انتخاب و اضافه کنید تا بلافاصله در فرم پایین نمایش داده شود."
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Render Active Custom Fields (Global + Per-Project) */}
-              {activeModalCustomFields.length > 0 && (
-                <div className="rounded-2xl border border-emerald-200/80 bg-white p-4 space-y-3">
-                  <div className="border-b border-slate-100 pb-2">
-                    <h4 className="font-bold text-slate-900 text-xs sm:text-sm">
-                      تکمیل اطلاعات فیلدهای سفارشی پروژه
-                    </h4>
-                  </div>
-                  <DynamicFieldRenderer
-                    fields={activeModalCustomFields}
-                    values={customValues}
-                    entities={entities}
-                    onChange={setCustomValues}
-                    maxFileSizeMB={programSchema.maxFileSizeMB || 5}
-                    uploadContext={{ source: 'program_custom_field' }}
-                  />
                 </div>
               )}
 

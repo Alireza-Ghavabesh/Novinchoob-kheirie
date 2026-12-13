@@ -293,14 +293,18 @@ export const ProgramFormBuilderSection: React.FC<ProgramFormBuilderSectionProps>
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-        <div className="flex items-center gap-2.5">
-          <Sliders className="w-5 h-5 text-emerald-600" />
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+            <Sliders className="w-5 h-5" />
+          </div>
           <div>
-            <h3 className="font-bold text-base text-slate-900">
-              طراحی فیلدها و مدیریت دسته‌بندی‌های طرح و پروژه
+            <h3 className="font-extrabold text-base text-slate-900">
+              پروژه‌ساز — طراحی ساختار پروژه‌ها
             </h3>
-            <p className="text-xs text-slate-500">
-              دسته‌بندی‌های طرح را ویرایش کنید، فیلدهای اصلی پروژه را سفارشی‌سازی یا مخفی کنید و مانند فرم‌ساز هر تعداد فیلد دلخواه برای پروژه‌ها تعریف نمایید.
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+              دقیقاً مانند فرم‌ساز: دسته‌بندی‌ها را مدیریت کنید، فیلدهای اصلی پروژه را سفارشی یا مخفی کنید
+              و هر تعداد فیلد دلخواه از هر نوعی برای پروژه‌ها تعریف نمایید. این ساختار روی همهٔ
+              پروژه‌های این سامانه اعمال می‌شود.
             </p>
           </div>
         </div>

@@ -17,6 +17,7 @@ import {
   ClipboardList,
   ClipboardCheck,
   Globe,
+  Sliders,
 } from 'lucide-react';
 import {
   StaffUser,
@@ -41,6 +42,7 @@ import { SettingsTab } from './SettingsTab';
 import { SmsTab } from './SmsTab';
 import { FormsTab } from './FormsTab';
 import { ManagementCartableTab } from './ManagementCartableTab';
+import { ProgramFormBuilderSection } from './ProgramFormBuilderSection';
 
 interface AdminLayoutProps {
   currentUser: StaffUser;
@@ -62,6 +64,7 @@ export type AdminTab =
   | 'inbox'
   | 'cartable'
   | 'programs'
+  | 'program-builder'
   | 'portals'
   | 'calendar'
   | 'finance'
@@ -74,6 +77,7 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'inbox',
   'cartable',
   'programs',
+  'program-builder',
   'portals',
   'calendar',
   'finance',
@@ -139,6 +143,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     hasPermission(currentUser, 'manageForms') ||
     hasPermission(currentUser, 'manageEntities');
   const canSettings = hasPermission(currentUser, 'manageSettings');
+  const canProgramBuilder = hasPermission(currentUser, 'manageProgramBuilder');
   const canPortals =
     hasPermission(currentUser, 'viewPortals') ||
     hasPermission(currentUser, 'managePortals');
@@ -149,6 +154,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       if (tab === 'inbox') return canInbox;
       if (tab === 'cartable') return canCartable;
       if (tab === 'programs') return canProg;
+      if (tab === 'program-builder') return canProgramBuilder;
       if (tab === 'portals') return canPortals;
       if (tab === 'calendar') return canCalendar;
       if (tab === 'finance') return canFin;
@@ -158,7 +164,19 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       if (tab === 'settings') return canSettings;
       return false;
     },
-    [canInbox, canCartable, canProg, canPortals, canCalendar, canFin, canUsers, canSms, canForms, canSettings]
+    [
+      canInbox,
+      canCartable,
+      canProg,
+      canProgramBuilder,
+      canPortals,
+      canCalendar,
+      canFin,
+      canUsers,
+      canSms,
+      canForms,
+      canSettings,
+    ]
   );
 
   // Determine default tab based on user permissions
@@ -167,6 +185,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     if (canCartable) return 'cartable';
     if (canForms) return 'forms';
     if (canProg) return 'programs';
+    if (canProgramBuilder) return 'program-builder';
     if (canPortals) return 'portals';
     if (canFin) return 'finance';
     if (canSms) return 'sms';
@@ -419,6 +438,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             </button>
           )}
 
+          {canProgramBuilder && (
+            <button
+              onClick={() => switchTab('program-builder')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg font-semibold transition cursor-pointer ${
+                activeTab === 'program-builder'
+                  ? 'bg-teal-600 text-white shadow'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <Sliders className="w-4 h-4 text-teal-300" />
+              <span>پروژه‌ساز</span>
+            </button>
+          )}
+
           {canPortals && (
             <button
               onClick={() => switchTab('portals')}
@@ -563,6 +596,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             onConfigUpdated={onConfigUpdated}
             onOpenFormBuilder={canForms ? () => switchTab('forms') : undefined}
             onOpenPortalsTab={canPortals ? () => switchTab('portals') : undefined}
+          />
+        )}
+
+        {activeTab === 'program-builder' && canProgramBuilder && (
+          <ProgramFormBuilderSection
+            config={config}
+            programCategories={programCategories}
+            entities={entities}
+            onConfigUpdated={onConfigUpdated}
+            onRefreshCategories={onRefreshCategories}
+            onOpenEntitiesTab={canForms ? () => switchTab('forms') : undefined}
           />
         )}
 
