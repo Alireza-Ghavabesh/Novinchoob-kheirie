@@ -381,6 +381,20 @@ export const api = {
     });
     return parseJsonOrThrow<any>(res, 'خطا در حذف الگوی دسترسی');
   },
+  sendProgramToCartable: async (
+    programId: number,
+    sent: boolean
+  ): Promise<{ targetType: string; item: Program }> => {
+    const res = await authFetch('/api/management-cartable/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetType: 'PROGRAM', id: programId, sent }),
+    });
+    return parseJsonOrThrow<{ targetType: string; item: Program }>(
+      res,
+      'خطا در ارسال پروژه به کارتابل مدیریت'
+    );
+  },
   editProgramLog: async (programId: number, logId: number, data: any): Promise<any> => {
     const res = await authFetch(`/api/programs/${programId}/logs/${logId}`, {
       method: 'PATCH',
@@ -838,11 +852,11 @@ export const api = {
     return parseJsonOrThrow<ManagementCartableResponse>(res, 'خطا در دریافت کارتابل مدیریت');
   },
   sendToManagementCartable: async (payload: {
-    targetType: 'REQUEST' | 'SUBMISSION';
+    targetType: 'REQUEST' | 'SUBMISSION' | 'PROGRAM';
     id: number;
     sent?: boolean;
     managementNote?: string | null;
-  }): Promise<{ targetType: 'REQUEST' | 'SUBMISSION'; item: any }> => {
+  }): Promise<{ targetType: 'REQUEST' | 'SUBMISSION' | 'PROGRAM'; item: any }> => {
     const res = await authFetch('/api/management-cartable/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -851,13 +865,13 @@ export const api = {
     return parseJsonOrThrow(res, 'خطا در ارسال به کارتابل مدیریت');
   },
   approveManagementCartableItem: async (payload: {
-    targetType: 'REQUEST' | 'SUBMISSION';
+    targetType: 'REQUEST' | 'SUBMISSION' | 'PROGRAM';
     id: number;
     approvedAmount: number;
     status?: string;
     note?: string | null;
     managementNote?: string | null;
-  }): Promise<{ targetType: 'REQUEST' | 'SUBMISSION'; item: any }> => {
+  }): Promise<{ targetType: 'REQUEST' | 'SUBMISSION' | 'PROGRAM'; item: any }> => {
     const res = await authFetch('/api/management-cartable/approve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
