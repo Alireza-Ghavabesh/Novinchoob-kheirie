@@ -45,6 +45,7 @@ import {
   toPersianDigits,
 } from '../../utils/persian';
 import { api } from '../../services/api';
+import { hasPermission, isProgramOwner } from '../../utils/permissions';
 import { MediaGallery } from '../MediaGallery';
 import { countByMediaKind, isGalleryMedia } from '../../utils/media';
 import { ProjectStagesEditor } from './ProjectStagesEditor';
@@ -96,6 +97,13 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
     [program.pipelineStages, defaultStages]
   );
 
+  const canEditOwnPendingReport = useMemo(() => {
+    if (hasPermission(currentUser, 'reviewProgramReports')) return false; // مدیر از دکمه‌های بررسی استفاده می‌کند
+    if (!hasPermission(currentUser, 'editOwnReportUntilApproved')) return false;
+    if (!isProgramOwner(program, currentUser)) return false;
+    return true;
+  }, [currentUser, program]);
+
   const currentStageIndex = Math.max(
     0,
     stages.findIndex((s) => s.id === program.pipelineStage)
@@ -120,6 +128,11 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
 
   // Executor report submission form
   const [reportNote, setReportNote] = useState('');
+  // ویرایش گزارش شخصی تا قبل از تایید مدیر
+  const [editingLogId, setEditingLogId] = useState<number | null>(null);
+  const [editNote, setEditNote] = useState('');
+  const [editProgress, setEditProgress] = useState('');
+  const [savingEditLogId, setSavingEditLogId] = useState<number | null>(null);
   const [includeProgress, setIncludeProgress] = useState(false);
   const [reportProgress, setReportProgress] = useState<number>(program.progressPercent || 0);
   const [attachments, setAttachments] = useState<ProgramAttachment[]>([]);
@@ -220,6 +233,41 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
       setActionError(err?.message || 'خطا در ثبت گزارش روند پیشرفت');
     } finally {
       setSubmittingReport(false);
+    }
+  };
+
+  const handleStartEditLog = (log: ProgramLog) => {
+    setActionError('');
+    setEditingLogId(log.id);
+    setEditNote(log.note || '');
+    setEditProgress(
+      log.progressPercent === undefined || log.progressPercent === null
+        ? ''
+        : String(log.progressPercent)
+    );
+  };
+
+  const handleSaveEditLog = async (log: ProgramLog) => {
+    if (!editNote.trim()) {
+      setActionError('متن گزارش نمی‌تواند خالی باشد.');
+      return;
+    }
+    setActionError('');
+    setSavingEditLogId(log.id);
+    try {
+      const res = await api.editProgramLog(program.id, log.id, {
+        note: editNote.trim(),
+        progressPercent: editProgress === '' ? null : Number(editProgress),
+      });
+      if (res?.program) {
+        onProgramUpdated(res.program);
+      }
+      setEditingLogId(null);
+      showSuccessBanner('گزارش شما ویرایش شد و مجدداً در انتظار بررسی مدیر قرار گرفت.');
+    } catch (err: any) {
+      setActionError(err?.message || 'خطا در ویرایش گزارش');
+    } finally {
+      setSavingEditLogId(null);
     }
   };
 
@@ -1119,10 +1167,58 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
                           </div>
                         )}
 
-                        {/* Note Content */}
-                        <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed bg-white/80 p-3 rounded-xl border border-slate-200/70">
-                          {log.note}
-                        </p>
+                        {/* Note Content — editable by the author while still pending */}
+                        {editingLogId === log.id ? (
+                          <div className="bg-white border border-amber-300 rounded-xl p-3 space-y-2">
+                            <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>ویرایش گزارش (تا قبل از تایید مدیر)</span>
+                            </div>
+                            <textarea
+                              value={editNote}
+                              onChange={(e) => setEditNote(e.target.value)}
+                              rows={4}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-amber-500"
+                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="text-[11px] text-slate-600 font-semibold">
+                                درصد پیشرفت:
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={editProgress}
+                                onChange={(e) => setEditProgress(e.target.value)}
+                                className="w-20 px-2 py-1 rounded-lg border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-amber-500"
+                              />
+                              <div className="flex-1" />
+                              <button
+                                type="button"
+                                onClick={() => setEditingLogId(null)}
+                                className="px-2.5 py-1 text-[11px] text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+                              >
+                                انصراف
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingEditLogId === log.id}
+                                onClick={() => handleSaveEditLog(log)}
+                                className="inline-flex items-center gap-1 px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg cursor-pointer disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{savingEditLogId === log.id ? 'در حال ذخیره...' : 'ذخیره ویرایش'}</span>
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                              پس از ذخیره، این گزارش مجدداً در وضعیت «در انتظار بررسی مدیر» قرار می‌گیرد.
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed bg-white/80 p-3 rounded-xl border border-slate-200/70">
+                            {log.note}
+                          </p>
+                        )}
 
                         {/* Attachments: rich slider gallery (images / videos) + document chips */}
                         {logAttachments.length > 0 && (
@@ -1164,6 +1260,20 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
                                   </span>
                                 </span>
                               )}
+
+                              {canEditOwnPendingReport &&
+                                reviewStatus === 'PENDING' &&
+                                !isStageChange &&
+                                editingLogId !== log.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditLog(log)}
+                                    className="inline-flex items-center gap-1 px-3 py-1 bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 text-[11px] font-bold rounded-lg transition cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                    <span>ویرایش گزارش من</span>
+                                  </button>
+                                )}
 
                               {canReviewReports && reviewStatus === 'PENDING' && !isReviewingThis && (
                                 <div className="flex flex-wrap items-center gap-1.5">

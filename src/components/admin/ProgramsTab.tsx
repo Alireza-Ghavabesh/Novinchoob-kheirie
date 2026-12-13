@@ -48,9 +48,15 @@ import {
   Clock,
   Image as ImageIcon,
   Film,
+  Shield,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { hasPermission } from '../../utils/permissions';
+import {
+  hasPermission,
+  canViewProgram,
+  canOperateOnProgram,
+  getProgramVisibilityScope,
+} from '../../utils/permissions';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
 import {
   DynamicFieldRenderer,
@@ -148,6 +154,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [registrationFormIds, setRegistrationFormIds] = useState<string[]>([]);
   const [projectStages, setProjectStages] = useState<ProjectStageDef[]>(schemaDefaultStages);
   const [initialStageId, setInitialStageId] = useState<number>(schemaDefaultStages[0]?.id || 1);
+  const [ownerUsernameInput, setOwnerUsernameInput] = useState('');
   const [hideBuiltinFields, setHideBuiltinFields] = useState(false);
   const [instanceCustomFields, setInstanceCustomFields] = useState<CustomFormField[]>([]);
   const [showInstanceFieldDesigner, setShowInstanceFieldDesigner] = useState(false);
@@ -206,6 +213,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   }, [programs, schemaDefaultStages]);
 
   const filteredPrograms = programs.filter((p) => {
+    // Granular: اگر کاربر «فقط پروژه‌های خودم» را دارد، پروژه‌های دیگران حتی با لینک هم نمایش داده نشوند
+    if (!canViewProgram(p, currentUser)) return false;
     if (stageFilter !== 'ALL') {
       const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
       const activeStage = pStages.find((s) => s.id === p.pipelineStage) || pStages[0];
@@ -282,6 +291,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setStartDate(p.startDate || '');
     setEndDate(p.endDate || '');
     setLoginPortalId(p.loginPortalId || '');
+    setOwnerUsernameInput(p.ownerUsername || '');
     setRegistrationFormIds(parseRegistrationFormIds(p.registrationFormIds));
     setProjectStages(pStages);
     setInitialStageId(p.pipelineStage || pStages[0]?.id || 1);
@@ -397,6 +407,11 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
         registrationFormIds,
         pipelineStages: JSON.stringify(cleanStages),
       };
+
+      // فقط مدیر پروژه می‌تواند مالکیت را تغییر دهد
+      if (canDecide) {
+        payload.ownerUsername = ownerUsernameInput.trim();
+      }
 
       if (editingProg) {
         if (!cleanStages.some((s) => s.id === editingProg.pipelineStage)) {
@@ -580,8 +595,23 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
           {/* Programs Rows: numbered, expandable inline (accordion) */}
           <div className="space-y-2.5">
             {filteredPrograms.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 bg-white rounded-2xl border border-slate-200 text-xs">
-                هیچ طرحی با فیلترهای انتخابی یافت نشد.
+              <div className="py-12 px-4 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
+                {programs.length === 0 && getProgramVisibilityScope(currentUser) === 'OWN_ONLY' ? (
+                  <>
+                    <Layers className="w-8 h-8 text-emerald-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-700">
+                      هنوز پروژه‌ای ایجاد نکرده‌اید
+                    </p>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      دسترسی شما به پروژه‌های خودتان محدود شده است؛ با دکمه «تعریف پروژه جدید»
+                      اولین پروژه را بسازید و سپس گزارش روند کار ثبت کنید.
+                    </p>
+                  </>
+                ) : (
+                  <span className="text-xs text-slate-400">
+                    هیچ طرحی با فیلترهای انتخابی یافت نشد.
+                  </span>
+                )}
               </div>
             ) : (
               <>
@@ -754,7 +784,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                                 <Users className="w-4 h-4" />
                               </button>
                             )}
-                            {(canCreate || canDecide || canReviewReports) && (
+                            {(canCreate || canDecide || canReviewReports) &&
+                              canOperateOnProgram(p, currentUser) && (
                               <button
                                 type="button"
                                 onClick={() => openEditModal(p)}
@@ -829,7 +860,9 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                             defaultStages={schemaDefaultStages}
                             maxFileSizeMB={programSchema.maxFileSizeMB || 5}
                             currentUser={currentUser}
-                            canSubmitReport={canSubmitReport}
+                            canSubmitReport={
+                              canSubmitReport && canOperateOnProgram(p, currentUser)
+                            }
                             canReviewReports={canReviewReports}
                             canEditStages={canCreate || canReviewReports}
                             onClose={() => toggleProgramExpanded(p.id)}
@@ -1222,6 +1255,37 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     maxFileSizeMB={programSchema.maxFileSizeMB || 5}
                     uploadContext={{ source: 'program_custom_field' }}
                   />
+                </div>
+              )}
+
+              {/* Project Ownership (admins only) — used by "own projects only" scope */}
+              {canDecide && (
+                <div className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div>
+                      <span className="font-bold text-slate-900 block text-xs sm:text-sm">
+                        مالکیت پروژه (برای محدودسازی «فقط پروژه‌های خودم»)
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        نام کاربری مالک را وارد کنید تا این پروژه در فهرست او دیده شود و بتواند گزارش ثبت کند.
+                        خالی بگذارید تا پروژه بدون مالک (فقط برای مدیران) باقی بماند.
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={ownerUsernameInput}
+                    onChange={(e) => setOwnerUsernameInput(e.target.value)}
+                    placeholder="نام کاربری مالک، مثلاً: expert1"
+                    className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white outline-none focus:ring-2 focus:ring-amber-500 text-xs font-semibold dir-ltr text-left"
+                  />
+                  {editingProg?.ownerUsername && (
+                    <p className="text-[10px] text-amber-800">
+                      مالک فعلی: <strong>{editingProg.ownerName || editingProg.ownerUsername}</strong>{' '}
+                      <span className="font-mono">@{editingProg.ownerUsername}</span>
+                    </p>
+                  )}
                 </div>
               )}
 

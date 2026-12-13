@@ -5,6 +5,7 @@ import {
   StaffUser,
   UserPermissions,
   PasswordResetRecord,
+  DynamicRolePreset,
 } from '../../types';
 import {
   UserPlus,
@@ -118,10 +119,70 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
   availableForms,
   publicFormTitle,
 }) => {
+  const [dynamicPresets, setDynamicPresets] = useState<DynamicRolePreset[]>([]);
+  const [newPresetLabel, setNewPresetLabel] = useState('');
+  const [newPresetSaving, setNewPresetSaving] = useState(false);
+  const [presetError, setPresetError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getRolePresets()
+      .then((list) => {
+        if (!cancelled) setDynamicPresets(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setDynamicPresets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const activeCount = ALL_PERMISSION_KEYS.filter((k) => Boolean(perms[k])).length;
   const formScope: 'ALL' | 'SELECTED' =
     !isTargetMainAdmin && perms.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
   const selectedFormIds = Array.isArray(perms.allowedFormIds) ? perms.allowedFormIds : [];
+  const programScope: 'ALL' | 'OWN_ONLY' =
+    !isTargetMainAdmin && perms.programVisibilityScope === 'OWN_ONLY' ? 'OWN_ONLY' : 'ALL';
+
+  const setProgramScope = (scope: 'ALL' | 'OWN_ONLY') => {
+    if (isTargetMainAdmin) return;
+    onChange({ ...perms, programVisibilityScope: scope });
+  };
+
+  const handleSaveCurrentAsPreset = async () => {
+    const label = newPresetLabel.trim();
+    if (!label) return;
+    setPresetError('');
+    setNewPresetSaving(true);
+    try {
+      const payloadPerms = sanitizePermissionsPayload(perms, true, false);
+      const created = await api.createRolePreset({
+        label,
+        roleTitle: label,
+        perms: payloadPerms,
+      });
+      setDynamicPresets((prev) => [...prev, created as DynamicRolePreset]);
+      setNewPresetLabel('');
+    } catch (err: any) {
+      setPresetError(err?.message || 'خطا در ذخیره الگو');
+    } finally {
+      setNewPresetSaving(false);
+    }
+  };
+
+  const handleDeletePreset = async (preset: DynamicRolePreset) => {
+    if (!window.confirm(`حذف الگوی «${preset.label}»؟ این کار دسترسی هیچ کاربری را تغییر نمی‌دهد.`))
+      return;
+    setPresetError('');
+    try {
+      await api.deleteRolePreset(preset.id);
+      setDynamicPresets((prev) => prev.filter((p) => p.id !== preset.id));
+    } catch (err: any) {
+      setPresetError(err?.message || 'خطا در حذف الگو');
+    }
+  };
 
   const toggleKey = (key: PermissionKey, checked: boolean) => {
     if (isTargetMainAdmin) return;
@@ -254,6 +315,7 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                       : false,
                     formAccessScope: formScope,
                     allowedFormIds: formScope === 'SELECTED' ? [...selectedFormIds] : [],
+                    programVisibilityScope: programScope,
                   };
                   if (onApplyPreset) {
                     onApplyPreset(preset.roleTitle, safePerms);
@@ -266,6 +328,80 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                 {preset.label}
               </button>
             ))}
+          </div>
+
+          {/* Dynamic, database-backed presets — user can create/edit/remove without code changes */}
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 overflow-hidden mt-2">
+            <div className="px-3.5 py-2.5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold text-emerald-950 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                الگوهای دسترسی ذخیره‌شده در سامانه (پویا)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newPresetLabel}
+                  onChange={(e) => setNewPresetLabel(e.target.value)}
+                  placeholder="نام الگوی جدید..."
+                  className="px-2 py-1 rounded-lg border border-emerald-300 text-[11px] w-36 sm:w-44 outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentAsPreset}
+                  disabled={!newPresetLabel.trim() || newPresetSaving}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer disabled:opacity-50"
+                  title="ذخیره دقیقاً همین تنظیمات فعلی به‌عنوان یک الگوی قابل استفاده مجدد"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>{newPresetSaving ? 'در حال ذخیره...' : 'ذخیره تنظیمات فعلی'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-2.5">
+              {dynamicPresets.length === 0 ? (
+                <p className="text-[10px] text-slate-500 leading-relaxed px-1 py-1">
+                  هنوز الگوی سفارشی ذخیره نکرده‌اید. با دکمه «ذخیره تنظیمات فعلی»، همین ترکیب دسترسی‌ها را
+                  برای استفاده مجدد در سایر کاربران ذخیره کنید.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {dynamicPresets.map((preset) => (
+                    <span
+                      key={preset.id}
+                      className="inline-flex items-center gap-1 rounded-xl bg-white border border-emerald-300 text-emerald-900 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetPerms = normalizePermissionsForEdit(preset.perms, false);
+                          if (onApplyPreset) {
+                            onApplyPreset(preset.roleTitle || preset.label, targetPerms);
+                          } else {
+                            onChange(targetPerms);
+                          }
+                        }}
+                        className="px-2.5 py-1.5 text-[11px] font-bold hover:bg-emerald-50 cursor-pointer"
+                        title="اعمال این الگو روی فرم دسترسی فعلی"
+                      >
+                        {preset.label}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePreset(preset)}
+                        className="px-1.5 py-1.5 text-rose-500 hover:bg-rose-50 cursor-pointer"
+                        title="حذف این الگو"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {presetError && (
+                <p className="text-[10px] text-rose-600 mt-1.5 px-1">{presetError}</p>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -287,6 +423,7 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                 </div>
                 <p className="text-[10px] text-indigo-700/80 mt-0.5">
                   مشخص کنید این کاربر در پنل ادمین دقیقاً فهرست متقاضیان کدام فرم‌ها را ببیند.
+                  این تنظیم علاوه بر تب «متقاضیان»، در تب «فرم‌ها» و دکمه «پاسخ‌ها» هم اعمال می‌شود.
                 </p>
               </div>
             </div>
@@ -454,6 +591,89 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
         </div>
       )}
 
+      {/* Program Ownership Scope Card */}
+      {!isTargetMainAdmin && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/30 overflow-hidden">
+          <div className="px-4 py-3 bg-amber-50/90 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Shield className="w-4 h-4 text-amber-700 shrink-0" />
+              <div>
+                <div className="font-extrabold text-xs text-amber-950 flex items-center gap-2">
+                  <span>دامنه مشاهده پروژه‌ها (طرح پروژه)</span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                    {programScope === 'ALL' ? 'همه پروژه‌ها' : 'فقط پروژه‌های خودم'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-amber-700/80 mt-0.5">
+                  مشخص کنید این کاربر در تب «طرح پروژه» کدام پروژه‌ها را ببیند و روی کدام‌ها بتواند گزارش ثبت کند.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3.5 space-y-3 bg-white">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                  programScope === 'ALL'
+                    ? 'bg-emerald-50/70 border-emerald-300 shadow-2xs'
+                    : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="programVisibilityScope"
+                  checked={programScope === 'ALL'}
+                  onChange={() => setProgramScope('ALL')}
+                  className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-900">
+                    مشاهده همه پروژه‌های سامانه
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                    فهرست کامل پروژه‌های تعریف‌شده برای این کاربر نمایش داده می‌شود.
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                  programScope === 'OWN_ONLY'
+                    ? 'bg-amber-50/80 border-amber-400 shadow-2xs'
+                    : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="programVisibilityScope"
+                  checked={programScope === 'OWN_ONLY'}
+                  onChange={() => setProgramScope('OWN_ONLY')}
+                  className="mt-0.5 text-amber-600 focus:ring-amber-500"
+                />
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-900">
+                    فقط پروژه‌هایی که خودش ایجاد کرده
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                    بقیه پروژه‌ها در فهرست این کاربر کاملاً مخفی می‌شوند (اعمال در سرور).
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            {programScope === 'OWN_ONLY' && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[10px] text-amber-900 leading-relaxed">
+                برای اینکه کاربر بتواند پروژه بسازد، تیک <strong>«تعریف پروژه جدید»</strong> را در گروه
+                «طرح‌ها و برنامه‌ها» فعال کنید. برای اجازه ثبت گزارش فقط روی پروژه‌های خودش، تیک
+                <strong> «ثبت گزارش فقط روی پروژه‌های خود کاربر»</strong> را در گروه
+                «مالکیت پروژه و گزارش‌های شخصی» بزنید.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Grouped Granular Checkboxes */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {PERMISSION_GROUPS.map((group) => {
@@ -613,6 +833,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
       manageSmsTemplates: false,
       formAccessScope: 'ALL',
       allowedFormIds: [],
+      programVisibilityScope: 'ALL',
     });
     setCreateError('');
     setShowCreateModal(true);

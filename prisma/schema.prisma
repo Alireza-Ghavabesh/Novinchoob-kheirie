@@ -99,6 +99,10 @@ model Program {
   progressPercent     Int          @default(0)
   approvedDate        String?
   approvedBy          String?
+  // Ownership (who created the program) — used for "own projects only" granular access
+  ownerId             String?
+  ownerUsername       String?
+  ownerName           String?
   customFields        String       @default("[]")
   fieldSchema         String       @default("")
   loginPortalId       String?
@@ -377,6 +381,14 @@ model LoginPortal {
   updatedAt           DateTime @updatedAt
 }
 
-
-
-
+model RolePreset {
+  id          String   @id @default(cuid())
+  label       String
+  roleTitle   String   @default("")
+  perms       String   @default("{}")
+  sortOrder   Int      @default(0)
+  isSystem    Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
