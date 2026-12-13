@@ -363,6 +363,32 @@ export const api = {
     });
     return parseJsonOrThrow<Program>(res, 'خطا در ثبت طرح');
   },
+  getRolePresets: async (): Promise<any[]> => {
+    const res = await authFetch('/api/role-presets');
+    return parseJsonOrThrow<any[]>(res, 'خطا در دریافت الگوهای دسترسی');
+  },
+  createRolePreset: async (data: { label: string; roleTitle?: string; perms: any }): Promise<any> => {
+    const res = await authFetch('/api/role-presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return parseJsonOrThrow<any>(res, 'خطا در ذخیره الگوی دسترسی');
+  },
+  deleteRolePreset: async (id: string): Promise<any> => {
+    const res = await authFetch(`/api/role-presets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    return parseJsonOrThrow<any>(res, 'خطا در حذف الگوی دسترسی');
+  },
+  editProgramLog: async (programId: number, logId: number, data: any): Promise<any> => {
+    const res = await authFetch(`/api/programs/${programId}/logs/${logId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return parseJsonOrThrow<any>(res, 'خطا در ویرایش گزارش');
+  },
   updateProgram: async (id: number, data: any): Promise<Program> => {
     const res = await authFetch(`/api/programs/${id}`, {
       method: 'PUT',

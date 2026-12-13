@@ -10,7 +10,6 @@ import {
   StaffUser,
 } from '../../types';
 import {
-  formatToman,
   numberToPersianWords,
   toPersianDigits,
   getTodayShamsi,
@@ -18,9 +17,6 @@ import {
 import {
   CustomFormField,
   EntityDefinition,
-  formatBytesCompact,
-  formatEntityRowSummary,
-  getSubmittedFiles,
   parseSubmittedCustomFields,
 } from '../../utils/publicFormConfig';
 import {
@@ -43,20 +39,24 @@ import {
   X,
   CheckCircle,
   AlertTriangle,
-  ExternalLink,
-  FileText,
   ChevronDown,
   ChevronUp,
   Tag,
   Users,
   KeyRound,
-  Copy,
-  Check,
   ClipboardList,
   Clock,
+  Image as ImageIcon,
+  Film,
+  Shield,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { hasPermission } from '../../utils/permissions';
+import {
+  hasPermission,
+  canViewProgram,
+  canOperateOnProgram,
+  getProgramVisibilityScope,
+} from '../../utils/permissions';
 import { ShamsiDatePicker } from '../ShamsiDatePicker';
 import {
   DynamicFieldRenderer,
@@ -69,6 +69,8 @@ import { ProgramFormBuilderSection } from './ProgramFormBuilderSection';
 import { ProjectParticipantsPanel } from './ProjectParticipantsPanel';
 import { ProjectStagesEditor } from './ProjectStagesEditor';
 import { ProjectWorkflowModal } from './ProjectWorkflowModal';
+import { MediaGallery } from '../MediaGallery';
+import { countByMediaKind } from '../../utils/media';
 import { parseRegistrationFormIds } from '../../utils/projectConditions';
 
 interface ProgramsTabProps {
@@ -131,7 +133,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     if (onParticipantsProgramChange) onParticipantsProgramChange(programId);
     else setInternalParticipantsId(programId);
   };
-  const [copiedPortalProgId, setCopiedPortalProgId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [catFilter, setCatFilter] = useState<string>('ALL');
@@ -153,6 +154,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [registrationFormIds, setRegistrationFormIds] = useState<string[]>([]);
   const [projectStages, setProjectStages] = useState<ProjectStageDef[]>(schemaDefaultStages);
   const [initialStageId, setInitialStageId] = useState<number>(schemaDefaultStages[0]?.id || 1);
+  const [ownerUsernameInput, setOwnerUsernameInput] = useState('');
   const [hideBuiltinFields, setHideBuiltinFields] = useState(false);
   const [instanceCustomFields, setInstanceCustomFields] = useState<CustomFormField[]>([]);
   const [showInstanceFieldDesigner, setShowInstanceFieldDesigner] = useState(false);
@@ -165,8 +167,24 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   const [quickCatName, setQuickCatName] = useState('');
   const [addingQuickCat, setAddingQuickCat] = useState(false);
 
-  // Chained Workflow & Timeline Modal
-  const [selectedProg, setSelectedProg] = useState<Program | null>(null);
+  // Expanded project row (accordion) — inline workflow & report chain
+  const [expandedProgramId, setExpandedProgramId] = useState<number | null>(null);
+
+  const toggleProgramExpanded = (programId: number) => {
+    setExpandedProgramId((prev) => {
+      const next = prev === programId ? null : programId;
+      if (next !== null) {
+        // Let the accordion mount, then bring its row into a comfortable position.
+        window.setTimeout(() => {
+          const el = document.getElementById(`program-row-${programId}`);
+          if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }, 90);
+      }
+      return next;
+    });
+  };
 
   const activeModalCustomFields = useMemo(() => {
     const map = new Map<string, CustomFormField>();
@@ -195,6 +213,8 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   }, [programs, schemaDefaultStages]);
 
   const filteredPrograms = programs.filter((p) => {
+    // Granular: اگر کاربر «فقط پروژه‌های خودم» را دارد، پروژه‌های دیگران حتی با لینک هم نمایش داده نشوند
+    if (!canViewProgram(p, currentUser)) return false;
     if (stageFilter !== 'ALL') {
       const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
       const activeStage = pStages.find((s) => s.id === p.pipelineStage) || pStages[0];
@@ -271,6 +291,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     setStartDate(p.startDate || '');
     setEndDate(p.endDate || '');
     setLoginPortalId(p.loginPortalId || '');
+    setOwnerUsernameInput(p.ownerUsername || '');
     setRegistrationFormIds(parseRegistrationFormIds(p.registrationFormIds));
     setProjectStages(pStages);
     setInitialStageId(p.pipelineStage || pStages[0]?.id || 1);
@@ -387,6 +408,11 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
         pipelineStages: JSON.stringify(cleanStages),
       };
 
+      // فقط مدیر پروژه می‌تواند مالکیت را تغییر دهد
+      if (canDecide) {
+        payload.ownerUsername = ownerUsernameInput.trim();
+      }
+
       if (editingProg) {
         if (!cleanStages.some((s) => s.id === editingProg.pipelineStage)) {
           payload.pipelineStage = cleanStages[0].id;
@@ -408,10 +434,6 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleOpenPipelineModal = (p: Program) => {
-    setSelectedProg(p);
   };
 
   const handleDelete = async (p: Program) => {
@@ -570,350 +592,302 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
             </div>
           </div>
 
-          {/* Programs Grid Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {/* Programs Rows: numbered, expandable inline (accordion) */}
+          <div className="space-y-2.5">
             {filteredPrograms.length === 0 ? (
-              <div className="col-span-2 py-12 text-center text-slate-400 bg-white rounded-2xl border border-slate-200 text-xs">
-                هیچ طرحی با فیلترهای انتخابی یافت نشد.
+              <div className="py-12 px-4 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
+                {programs.length === 0 && getProgramVisibilityScope(currentUser) === 'SELECTED' ? (
+                  <>
+                    <Shield className="w-8 h-8 text-amber-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-700">
+                      هنوز پروژه‌ای برای شما انتخاب نشده است
+                    </p>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      دسترسی شما به فهرست پروژه‌های مشخص‌شده محدود است؛ از مدیر سامانه بخواهید پروژه‌های
+                      موردنظر را در بخش «دسترسی‌ها» برای حساب شما فعال کند.
+                    </p>
+                  </>
+                ) : programs.length === 0 && getProgramVisibilityScope(currentUser) === 'OWN_ONLY' ? (
+                  <>
+                    <Layers className="w-8 h-8 text-emerald-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-700">
+                      هنوز پروژه‌ای ایجاد نکرده‌اید
+                    </p>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      دسترسی شما به پروژه‌های خودتان محدود شده است؛ با دکمه «تعریف پروژه جدید»
+                      اولین پروژه را بسازید و سپس گزارش روند کار ثبت کنید.
+                    </p>
+                  </>
+                ) : (
+                  <span className="text-xs text-slate-400">
+                    هیچ طرحی با فیلترهای انتخابی یافت نشد.
+                  </span>
+                )}
               </div>
             ) : (
-              filteredPrograms.map((p) => {
-                const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
-                const activeStageIdx = Math.max(
-                  0,
-                  pStages.findIndex((s) => s.id === p.pipelineStage)
-                );
-                const currentStageObj = pStages[activeStageIdx] || pStages[0];
-                const currentPalette =
-                  PROJECT_STAGE_COLORS[currentStageObj?.color || 'emerald'] ||
-                  PROJECT_STAGE_COLORS.emerald;
-                const pendingReviewCount = (p.logs || []).filter(
-                  (l) =>
-                    l.entryType !== 'STAGE_CHANGE' &&
-                    (l.reviewStatus || 'APPROVED') === 'PENDING'
-                ).length;
+              <>
+                <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-slate-500">
+                  <span className="flex items-center gap-1.5 font-bold text-slate-700">
+                    <Layers className="w-3.5 h-3.5 text-emerald-600" />
+                    فهرست پروژه‌ها ({toPersianDigits(filteredPrograms.length)})
+                  </span>
+                  <span>روی هر ردیف کلیک کنید تا روند، گزارشات و مستندات آن کامل باز شود</span>
+                </div>
 
-                const customItems = parseSubmittedCustomFields(p.customFields);
-                const parsedInstance = parseProgramInstanceFieldSchema(p.fieldSchema);
-                const isCustomOnly = Boolean(parsedInstance.hideBuiltinFields);
-                const linkedPortal = p.loginPortalId
-                  ? portals.find((lp) => lp.id === p.loginPortalId) || null
-                  : null;
-                const regFormIds = parseRegistrationFormIds(p.registrationFormIds);
+                {filteredPrograms.map((p, rowIdx) => {
+                  const isOpen = expandedProgramId === p.id;
+                  const pStages = parseProjectStages(p.pipelineStages, schemaDefaultStages);
+                  const activeStageIdx = Math.max(
+                    0,
+                    pStages.findIndex((s) => s.id === p.pipelineStage)
+                  );
+                  const currentStageObj = pStages[activeStageIdx] || pStages[0];
+                  const currentPalette =
+                    PROJECT_STAGE_COLORS[currentStageObj?.color || 'emerald'] ||
+                    PROJECT_STAGE_COLORS.emerald;
+                  const reportLogs = (p.logs || []).filter(
+                    (l) => l.entryType !== 'STAGE_CHANGE'
+                  );
+                  const pendingReviewCount = reportLogs.filter(
+                    (l) => (l.reviewStatus || 'APPROVED') === 'PENDING'
+                  ).length;
+                  const lastReportDate = reportLogs.length
+                    ? reportLogs[reportLogs.length - 1]?.date || ''
+                    : '';
+                  const cardMedia: Array<{
+                    fileUrl: string;
+                    fileName?: string;
+                    fileSize?: number;
+                    mimeType?: string;
+                  }> = [];
+                  for (const lg of [...reportLogs].reverse()) {
+                    let raw: any = lg.attachments;
+                    if (typeof raw === 'string' && raw.trim()) {
+                      try {
+                        raw = JSON.parse(raw);
+                      } catch {
+                        raw = [];
+                      }
+                    }
+                    if (!Array.isArray(raw)) continue;
+                    for (const att of raw) {
+                      if (!att || !att.fileUrl) continue;
+                      cardMedia.push({
+                        fileUrl: att.fileUrl,
+                        fileName: att.fileName,
+                        fileSize: att.fileSize,
+                        mimeType: att.mimeType,
+                      });
+                      if (cardMedia.length >= 6) break;
+                    }
+                    if (cardMedia.length >= 6) break;
+                  }
+                  const mediaTotals = countByMediaKind(cardMedia);
+                  const linkedPortal = p.loginPortalId
+                    ? portals.find((lp) => lp.id === p.loginPortalId) || null
+                    : null;
 
-                return (
-                  <div
-                    key={p.id}
-                    className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4 hover:border-emerald-400 hover:shadow-md transition flex flex-col justify-between"
-                  >
+                  return (
                     <div
-                      onClick={() => handleOpenPipelineModal(p)}
-                      className="space-y-4 cursor-pointer"
-                      title="برای مشاهده وضعیت دقیق، زنجیره گزارشات و مستندات کلیک کنید"
+                      key={p.id}
+                      id={`program-row-${p.id}`}
+                      className={`rounded-2xl border bg-white transition-all overflow-hidden scroll-mt-20 ${
+                        isOpen
+                          ? 'border-emerald-300 shadow-md ring-1 ring-emerald-200/60'
+                          : 'border-slate-200 shadow-sm hover:border-emerald-300 hover:shadow'
+                      }`}
                     >
-                      {/* Top Title & Category */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                      {/* ── COLLAPSED ROW (always visible) ── */}
+                      <div
+                        onClick={() => toggleProgramExpanded(p.id)}
+                        className="flex items-center gap-3 px-3 sm:px-4 py-3 cursor-pointer select-none"
+                        title={isOpen ? 'جمع کردن ردیف' : 'باز کردن روند و گزارشات'}
+                      >
+                        {/* Row number */}
+                        <span
+                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center text-[11px] sm:text-xs font-black shrink-0 border transition ${
+                            isOpen
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {toPersianDigits(rowIdx + 1)}
+                        </span>
+
+                        {/* Title / category / description */}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3
+                              className={`text-sm font-bold leading-snug truncate ${
+                                isOpen ? 'text-emerald-900' : 'text-slate-900'
+                              }`}
+                            >
+                              {p.title}
+                            </h3>
                             {p.cat && (
-                              <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full inline-block border border-emerald-200">
+                              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 shrink-0">
                                 {p.cat}
                               </span>
                             )}
-                            {isCustomOnly && (
-                              <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full inline-flex items-center gap-1 border border-amber-200">
-                                <Sparkles className="w-3 h-3" />
-                                فیلدهای اختصاصی
-                              </span>
-                            )}
                             {pendingReviewCount > 0 && (
-                              <span className="text-[10px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1 border border-amber-300">
-                                <Clock className="w-3 h-3" />
-                                {toPersianDigits(pendingReviewCount)} گزارش منتظر تایید
+                              <span className="text-[10px] font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 inline-flex items-center gap-1 shrink-0">
+                                <Clock className="w-2.5 h-2.5" />
+                                {toPersianDigits(pendingReviewCount)} منتظر تایید
                               </span>
                             )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500 mt-1">
+                            <span className="inline-flex items-center gap-1">
+                              <Briefcase className="w-3 h-3 text-slate-400" />
+                              استیت {toPersianDigits(activeStageIdx + 1)}/{toPersianDigits(pStages.length)}: {currentStageObj?.title}
+                            </span>
+                            <span>{toPersianDigits(reportLogs.length)} گزارش</span>
+                            {mediaTotals.media > 0 && (
+                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                <ImageIcon className="w-3 h-3" />
+                                {toPersianDigits(mediaTotals.media)}رسانه
+                              </span>
+                            )}
+                            {lastReportDate && <span>آخرین گزارش: {lastReportDate}</span>}
                             {linkedPortal && (
+                              <span className="inline-flex items-center gap-1 text-indigo-700 font-semibold">
+                                <KeyRound className="w-3 h-3" />
+                                /p/{linkedPortal.slug}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Progress + stage badge + chevron (actions on wide screens) */}
+                        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                          <div className="hidden sm:block w-24 text-left">
+                            <div className="text-[10px] font-bold text-emerald-800 mb-0.5">
+                              {toPersianDigits(p.progressPercent)}٪
+                            </div>
+                            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                              <div
+                                className="bg-gradient-to-r from-emerald-500 to-teal-600 h-1.5 rounded-full transition-all duration-500"
+                                style={{
+                                  width: `${Math.min(100, Math.max(0, p.progressPercent))}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <span
+                            className={`hidden md:inline-flex items-center gap-1.5 text-[10px] font-bold px-2 py-1 rounded-full border ${currentPalette.badge}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${currentPalette.dot}`} />
+                            {currentStageObj?.title}
+                          </span>
+
+                          <div
+                            className="flex items-center gap-1"
+                            onClick={(ev) => ev.stopPropagation()}
+                          >
+                            {canViewParticipants && (
                               <button
                                 type="button"
-                                onClick={(ev) => {
-                                  ev.stopPropagation();
-                                  navigator.clipboard.writeText(
-                                    `${window.location.origin}/p/${linkedPortal.slug}`
-                                  );
-                                  setCopiedPortalProgId(p.id);
-                                  setTimeout(() => setCopiedPortalProgId(null), 1800);
-                                }}
-                                className="text-[10px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1 border border-indigo-200 cursor-pointer"
-                                title="کپی لینک صفحه ورود اختصاصی این پروژه"
+                                onClick={() => openParticipantsFor(p.id)}
+                                title={`مدیریت شرکت‌کنندگان (${toPersianDigits(p.participantsCount || 0)} نفر)`}
+                                className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
                               >
-                                <KeyRound className="w-3 h-3" />
-                                <span>
-                                  {copiedPortalProgId === p.id
-                                    ? 'لینک کپی شد!'
-                                    : `${linkedPortal.title} (/p/${linkedPortal.slug})`}
-                                </span>
-                                {copiedPortalProgId === p.id ? (
-                                  <Check className="w-3 h-3 text-emerald-600" />
-                                ) : (
-                                  <Copy className="w-3 h-3 opacity-70" />
-                                )}
+                                <Users className="w-4 h-4" />
+                              </button>
+                            )}
+                            {(canCreate || canDecide || canReviewReports) &&
+                              canOperateOnProgram(p, currentUser) && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(p)}
+                                title="ویرایش اطلاعات، صفحه ورود و فیلدهای پروژه"
+                                className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                            )}
+                            {canDecide && (
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(p)}
+                                title="حذف طرح"
+                                className="p-1.5 text-rose-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             )}
                           </div>
-                          <h3 className="text-base font-bold text-slate-900 leading-snug hover:text-emerald-800 transition">
-                            {p.title}
-                          </h3>
-                        </div>
 
-                        <span
-                          className={`text-[11px] font-bold px-2.5 py-1 rounded-full border shrink-0 inline-flex items-center gap-1.5 ${currentPalette.badge}`}
-                        >
-                          <span className={`w-2 h-2 rounded-full ${currentPalette.dot}`} />
-                          <span>{currentStageObj?.title}</span>
-                        </span>
+                          <span
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center border transition ${
+                              isOpen
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            {isOpen ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
+                          </span>
+                        </div>
                       </div>
 
-                      {/* Description */}
-                      {p.desc && (
-                        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                          {p.desc}
-                        </p>
-                      )}
+                      {/* ── EXPANDED CONTENT ── */}
+                      {isOpen && (
+                        <div className="border-t border-emerald-100 bg-slate-50/40 p-2.5 sm:p-4 space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
+                          {/* Media strip for quick scan */}
+                          {mediaTotals.media > 0 && (
+                            <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                                  <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                                  مستندات تصویری و ویدیویی اخیر (
+                                  {toPersianDigits(mediaTotals.media)})
+                                </span>
+                                <span className="flex items-center gap-1 text-[10px] font-bold">
+                                  {mediaTotals.images > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800">
+                                      {toPersianDigits(mediaTotals.images)} عکس
+                                    </span>
+                                  )}
+                                  {mediaTotals.videos > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-violet-50 border border-violet-200 text-violet-800">
+                                      <Film className="w-2.5 h-2.5" />
+                                      {toPersianDigits(mediaTotals.videos)} فیلم
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                              <MediaGallery items={cardMedia} compact />
+                            </div>
+                          )}
 
-                      {/* Dynamic Stages Visual Stepper */}
-                      <div className="space-y-1.5 pt-1">
-                        <div className="flex justify-between text-[11px] font-medium text-slate-500">
-                          <span>
-                            استیت {toPersianDigits(activeStageIdx + 1)} از{' '}
-                            {toPersianDigits(pStages.length)}: {currentStageObj?.title}
-                          </span>
-                          <span className="font-bold text-emerald-800">
-                            {toPersianDigits(p.progressPercent)}٪ پیشرفت فیزیکی
-                          </span>
-                        </div>
-
-                        <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
-                          <div
-                            className="bg-gradient-to-r from-emerald-500 to-teal-600 h-2.5 rounded-full transition-all duration-500"
-                            style={{ width: `${Math.min(100, Math.max(0, p.progressPercent))}%` }}
+                          {/* Inline workflow + full report chain */}
+                          <ProjectWorkflowModal
+                            inline
+                            program={p}
+                            defaultStages={schemaDefaultStages}
+                            maxFileSizeMB={programSchema.maxFileSizeMB || 5}
+                            currentUser={currentUser}
+                            canSubmitReport={
+                              canSubmitReport && canOperateOnProgram(p, currentUser)
+                            }
+                            canReviewReports={canReviewReports}
+                            canEditStages={canCreate || canReviewReports}
+                            onClose={() => toggleProgramExpanded(p.id)}
+                            onProgramUpdated={() => onRefresh()}
                           />
                         </div>
-
-                        <div className="flex flex-wrap gap-1 pt-1 text-center text-[10px]">
-                          {pStages.map((s, sIdx) => {
-                            const pal =
-                              PROJECT_STAGE_COLORS[s.color] || PROJECT_STAGE_COLORS.emerald;
-                            const isCurrent = s.id === currentStageObj?.id;
-                            const isDone = sIdx < activeStageIdx;
-                            return (
-                              <div
-                                key={s.id}
-                                className={`flex-1 min-w-[72px] py-1 px-1.5 rounded font-medium truncate ${
-                                  isCurrent
-                                    ? `${pal.badge} border font-black`
-                                    : isDone
-                                    ? `${pal.stepDone}`
-                                    : 'bg-slate-50 text-slate-400 border border-slate-100'
-                                }`}
-                                title={s.title}
-                              >
-                                {s.title}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Stats Grid (Budget, Volunteers, Dates, Logs) */}
-                      {(!isCustomOnly ||
-                        p.approvedBudget > 0 ||
-                        p.requestedBudget > 0 ||
-                        p.volunteers > 0 ||
-                        p.startDate ||
-                        p.endDate ||
-                        (p.logs?.length || 0) > 0) && (
-                        <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
-                          {(p.approvedBudget > 0 || p.requestedBudget > 0 || !isCustomOnly) && (
-                            <div>
-                              <span className="text-[11px] text-slate-500 block">بودجه مصوب:</span>
-                              <span className="font-bold text-emerald-800">
-                                {p.approvedBudget > 0
-                                  ? `${formatToman(p.approvedBudget)} تومان`
-                                  : p.requestedBudget > 0
-                                  ? `${formatToman(p.requestedBudget)} (در انتظار)`
-                                  : '—'}
-                              </span>
-                            </div>
-                          )}
-
-                          {(p.volunteers > 0 || !isCustomOnly) && (
-                            <div>
-                              <span className="text-[11px] text-slate-500 block">نیروهای داوطلب:</span>
-                              <span className="font-semibold text-slate-800">
-                                {p.volunteers > 0
-                                  ? `${toPersianDigits(p.volunteers)} نفر داوطلب`
-                                  : '—'}
-                              </span>
-                            </div>
-                          )}
-
-                          {(p.startDate || p.endDate || !isCustomOnly) && (
-                            <div>
-                              <span className="text-[11px] text-slate-500 block">بازه اجرایی:</span>
-                              <span className="text-slate-700 font-mono text-[11px]">
-                                {p.startDate || '—'} الی {p.endDate || '—'}
-                              </span>
-                            </div>
-                          )}
-
-                          <div>
-                            <span className="text-[11px] text-slate-500 block">زنجیره گزارشات:</span>
-                            <span className="text-slate-700 font-semibold">
-                              {toPersianDigits(p.logs?.length || 0)} رویداد و گزارش
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Custom Fields Preview on Card */}
-                      {customItems.length > 0 && (
-                        <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3 space-y-2">
-                          <span className="text-[11px] font-bold text-slate-700 block">
-                            فیلدهای سفارشی پروژه ({toPersianDigits(customItems.length)}):
-                          </span>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                            {customItems.slice(0, 6).map((item, idx) => (
-                              <div
-                                key={`${item.id}-${idx}`}
-                                className={`bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/80 ${
-                                  item.type === 'textarea' || item.type === 'entity_list'
-                                    ? 'sm:col-span-2'
-                                    : ''
-                                }`}
-                              >
-                                <span className="text-slate-500 block text-[10px] mb-0.5">
-                                  {item.label}:
-                                </span>
-                                {item.type === 'file' && item.fileUrl ? (
-                                  <a
-                                    href={item.fileUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(ev) => ev.stopPropagation()}
-                                    className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-semibold"
-                                  >
-                                    <FileText className="w-3 h-3" />
-                                    <span className="truncate">{item.fileName || item.value}</span>
-                                    <ExternalLink className="w-3 h-3 shrink-0" />
-                                  </a>
-                                ) : item.type === 'entity_list' && Array.isArray(item.items) ? (
-                                  <div className="space-y-1 text-slate-800">
-                                    {item.items.slice(0, 2).map((r, rIdx) => (
-                                      <p key={rIdx} className="truncate text-[11px]">
-                                        {formatEntityRowSummary(r, rIdx)}
-                                      </p>
-                                    ))}
-                                    {item.items.length > 2 && (
-                                      <span className="text-[10px] text-slate-500">
-                                        و {toPersianDigits(item.items.length - 2)} مورد دیگر...
-                                      </span>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="font-semibold text-slate-800 break-words">
-                                    {item.value || '—'}
-                                  </span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                          {customItems.length > 6 && (
-                            <p className="text-[10px] text-slate-500 text-center">
-                              برای مشاهده {toPersianDigits(customItems.length - 6)} فیلد دیگر، پنجره جزئیات یا ویرایش را باز کنید.
-                            </p>
-                          )}
-                        </div>
                       )}
                     </div>
-
-                    {/* Bottom Actions */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {canViewParticipants && (
-                          <button
-                            type="button"
-                            onClick={() => openParticipantsFor(p.id)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-xs rounded-xl border border-indigo-200 transition cursor-pointer"
-                            title={
-                              regFormIds.length > 0
-                                ? `${regFormIds.length} فرم ثبت‌نام متصل است`
-                                : 'مدیریت شرکت‌کنندگان، پیامک شرطی و اعلانات پروژه'
-                            }
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            <span>
-                              شرکت‌کنندگان ({toPersianDigits(p.participantsCount || 0)})
-                            </span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => handleOpenPipelineModal(p)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs rounded-xl border border-emerald-200 transition cursor-pointer"
-                        >
-                          <Layers className="w-3.5 h-3.5" />
-                          <span>روند و زنجیره گزارشات</span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {(canCreate || canDecide || canReviewReports) && (
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(p)}
-                            title="ویرایش اطلاعات، صفحه ورود و فیلدهای پروژه"
-                            className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                        )}
-                        {canDecide && (
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(p)}
-                            title="حذف طرح"
-                            className="p-1.5 text-rose-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </>
             )}
           </div>
         </>
-      )}
-
-      {/* Chained Project Workflow & Timeline Modal */}
-      {selectedProg && (
-        <ProjectWorkflowModal
-          program={selectedProg}
-          defaultStages={schemaDefaultStages}
-          maxFileSizeMB={programSchema.maxFileSizeMB || 5}
-          currentUser={currentUser}
-          canSubmitReport={canSubmitReport}
-          canReviewReports={canReviewReports}
-          canEditStages={canCreate || canReviewReports}
-          onClose={() => setSelectedProg(null)}
-          onProgramUpdated={(updated) => {
-            setSelectedProg(updated);
-            onRefresh();
-          }}
-        />
       )}
 
       {/* Create / Edit Program Modal */}
@@ -1292,6 +1266,37 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     maxFileSizeMB={programSchema.maxFileSizeMB || 5}
                     uploadContext={{ source: 'program_custom_field' }}
                   />
+                </div>
+              )}
+
+              {/* Project Ownership (admins only) — used by "own projects only" scope */}
+              {canDecide && (
+                <div className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div>
+                      <span className="font-bold text-slate-900 block text-xs sm:text-sm">
+                        مالکیت پروژه (برای محدودسازی «فقط پروژه‌های خودم»)
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        نام کاربری مالک را وارد کنید تا این پروژه در فهرست او دیده شود و بتواند گزارش ثبت کند.
+                        خالی بگذارید تا پروژه بدون مالک (فقط برای مدیران) باقی بماند.
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={ownerUsernameInput}
+                    onChange={(e) => setOwnerUsernameInput(e.target.value)}
+                    placeholder="نام کاربری مالک، مثلاً: expert1"
+                    className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white outline-none focus:ring-2 focus:ring-amber-500 text-xs font-semibold dir-ltr text-left"
+                  />
+                  {editingProg?.ownerUsername && (
+                    <p className="text-[10px] text-amber-800">
+                      مالک فعلی: <strong>{editingProg.ownerName || editingProg.ownerUsername}</strong>{' '}
+                      <span className="font-mono">@{editingProg.ownerUsername}</span>
+                    </p>
+                  )}
                 </div>
               )}
 

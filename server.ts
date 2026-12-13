@@ -189,6 +189,9 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'Program', column: 'registrationFormIds', ddl: `ALTER TABLE "Program" ADD COLUMN "registrationFormIds" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'Program', column: 'notificationRules', ddl: `ALTER TABLE "Program" ADD COLUMN "notificationRules" TEXT NOT NULL DEFAULT '[]'` },
       { table: 'Program', column: 'pipelineStages', ddl: `ALTER TABLE "Program" ADD COLUMN "pipelineStages" TEXT NOT NULL DEFAULT ''` },
+      { table: 'Program', column: 'ownerId', ddl: `ALTER TABLE "Program" ADD COLUMN "ownerId" TEXT` },
+      { table: 'Program', column: 'ownerUsername', ddl: `ALTER TABLE "Program" ADD COLUMN "ownerUsername" TEXT` },
+      { table: 'Program', column: 'ownerName', ddl: `ALTER TABLE "Program" ADD COLUMN "ownerName" TEXT` },
       { table: 'ProgramLog', column: 'seqNumber', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "seqNumber" INTEGER NOT NULL DEFAULT 1` },
       { table: 'ProgramLog', column: 'entryType', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "entryType" TEXT NOT NULL DEFAULT 'WORK_REPORT'` },
       { table: 'ProgramLog', column: 'time', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "time" TEXT NOT NULL DEFAULT ''` },
@@ -288,6 +291,19 @@ async function ensureDatabaseSchema(): Promise<void> {
       await prisma.$executeRawUnsafe(
         `CREATE INDEX IF NOT EXISTS "BeneficiaryNotification_phone_idx" ON "BeneficiaryNotification"("phone")`
       );
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "RolePreset" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "label" TEXT NOT NULL,
+          "roleTitle" TEXT NOT NULL DEFAULT '',
+          "perms" TEXT NOT NULL DEFAULT '{}',
+          "sortOrder" INTEGER NOT NULL DEFAULT 0,
+          "isSystem" BOOLEAN NOT NULL DEFAULT false,
+          "isActive" BOOLEAN NOT NULL DEFAULT true,
+          "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
       await prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS "SmsTemplate" (
           "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
@@ -720,6 +736,59 @@ function userCanAccessForm(user: any, formId: string): boolean {
   return allowed.includes(normalizedTarget);
 }
 
+function getProgramVisibilityScopeServer(user: any): 'ALL' | 'OWN_ONLY' | 'SELECTED' {
+  if (!user) return 'ALL';
+  if (user.username === 'admin') return 'ALL';
+  const perms = (user.perms || {}) as Record<string, any>;
+  if (perms.programVisibilityScope === 'OWN_ONLY') return 'OWN_ONLY';
+  if (perms.programVisibilityScope === 'SELECTED') return 'SELECTED';
+  return 'ALL';
+}
+
+function getAllowedProgramIdsServer(user: any): number[] {
+  if (!user) return [];
+  const perms = (user.perms || {}) as Record<string, any>;
+  if (!Array.isArray(perms.allowedProgramIds)) return [];
+  return Array.from(
+    new Set(
+      perms.allowedProgramIds
+        .map((x: any) => Number(x))
+        .filter((n: number) => Number.isFinite(n) && n > 0)
+    )
+  ) as number[];
+}
+
+function programOwnedByUser(program: any, user: any): boolean {
+  if (!program || !user) return false;
+  const ownerId = program.ownerId ? String(program.ownerId) : '';
+  const ownerUsername = program.ownerUsername ? String(program.ownerUsername) : '';
+  const userId = user.id ? String(user.id) : '';
+  const username = user.username ? String(user.username) : '';
+  if (ownerId && userId && ownerId === userId) return true;
+  if (ownerUsername && username && ownerUsername.toLowerCase() === username.toLowerCase()) return true;
+  return false;
+}
+
+/** آیا کاربر مجاز به دیدن این پروژه است؟ (محدودسازی «فقط پروژه‌های خودم») */
+function canViewProgramRecord(user: any, program: any): boolean {
+  if (!user) return false;
+  if (user.username === 'admin') return true;
+  const scope = getProgramVisibilityScopeServer(user);
+  if (scope === 'ALL') return true;
+  if (userHasPerm(user, 'reviewProgramReports') || userHasPerm(user, 'decideProg')) return true;
+  if (scope === 'OWN_ONLY') return programOwnedByUser(program, user);
+  if (scope === 'SELECTED') return getAllowedProgramIdsServer(user).includes(Number(program?.id));
+  return true;
+}
+
+/** محدودسازی «ثبت گزارش/ویرایش» روی پروژه‌های خود کاربر */
+function canOperateOnProgram(user: any, program: any): boolean {
+  if (!user) return false;
+  if (user.username === 'admin') return true;
+  if (!userHasPerm(user, 'reportOwnProgramsOnly')) return true;
+  return programOwnedByUser(program, user);
+}
+
 function sanitizeUserPermissions(
   rawPerms: any,
   canGrantSmsTemplates: boolean,
@@ -729,9 +798,26 @@ function sanitizeUserPermissions(
   const out: Record<string, any> = {};
   for (const [key, val] of Object.entries(src)) {
     if (key === 'formAccessScope' || key === 'allowedFormIds') continue;
+    if (key === 'programVisibilityScope' || key === 'allowedProgramIds') continue;
     if (key === 'manageSmsTemplates') continue;
     out[key] = Boolean(val);
   }
+  out.programVisibilityScope =
+    src.programVisibilityScope === 'OWN_ONLY'
+      ? 'OWN_ONLY'
+      : src.programVisibilityScope === 'SELECTED'
+      ? 'SELECTED'
+      : 'ALL';
+  out.allowedProgramIds =
+    out.programVisibilityScope === 'SELECTED' && Array.isArray(src.allowedProgramIds)
+      ? Array.from(
+          new Set(
+            src.allowedProgramIds
+              .map((x: any) => Number(x))
+              .filter((n: number) => Number.isFinite(n) && n > 0)
+          )
+        )
+      : [];
   out.manageSmsTemplates = canGrantSmsTemplates
     ? Boolean(src.manageSmsTemplates)
     : Boolean(existingSmsTemplates);
@@ -952,6 +1038,30 @@ app.post('/api/uploads', async (req, res) => {
   }
 });
 
+// Media extensions that must be streamed inline (gallery / slider playback needs Range support)
+const INLINE_MEDIA_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.ogg': 'video/ogg',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/ogg',
+};
+
 app.get('/api/uploads/:filename', (req, res) => {
   try {
     const safeName = path.basename(String(req.params.filename || ''));
@@ -963,12 +1073,48 @@ app.get('/api/uploads/:filename', (req, res) => {
       return res.status(404).json({ error: 'فایل مورد نظر یافت نشد.' });
     }
     const ext = path.extname(safeName).toLowerCase();
-    const inlineSafe = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.pdf']);
+    const inlineMime = INLINE_MEDIA_MIME[ext] || '';
+    const isVideoOrAudio = inlineMime.startsWith('video/') || inlineMime.startsWith('audio/');
+    const totalSize = fs.statSync(filePath).size;
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Accept-Ranges', 'bytes');
+    if (inlineMime) res.setHeader('Content-Type', inlineMime);
+    res.setHeader(
+      'Cache-Control',
+      'private, max-age=86400'
+    );
     res.setHeader(
       'Content-Disposition',
-      inlineSafe.has(ext) ? `inline; filename="${safeName}"` : `attachment; filename="${safeName}"`
+      inlineMime ? `inline; filename="${safeName}"` : `attachment; filename="${safeName}"`
     );
+
+    // HTML5 <video> seeks via Range requests; without 206 responses some browsers
+    // refuse to play or jump. Stream media in byte ranges when requested.
+    if (isVideoOrAudio && req.headers.range && totalSize > 0) {
+      const range = String(req.headers.range);
+      const match = /bytes=(\d*)-(\d*)/.exec(range);
+      if (match) {
+        let start = match[1] ? parseInt(match[1], 10) : 0;
+        let end = match[2] ? parseInt(match[2], 10) : totalSize - 1;
+        if (Number.isNaN(start) || start < 0) start = 0;
+        if (Number.isNaN(end) || end >= totalSize) end = totalSize - 1;
+        if (start > end) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`);
+          return res.end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        const stream = fs.createReadStream(filePath, { start, end });
+        stream.on('error', () => {
+          if (!res.headersSent) res.status(500).end();
+          else res.end();
+        });
+        return stream.pipe(res);
+      }
+    }
+
     res.sendFile(filePath);
   } catch (error) {
     res.status(500).json({ error: 'خطا در دریافت فایل', details: String(error) });
@@ -1852,6 +1998,99 @@ app.delete('/api/users/:id', requireAuth, requirePerm('manageUsers'), async (req
   }
 });
 
+// 3.b Dynamic Role Presets (data-driven, editable from the permissions UI)
+function formatRolePresetRecord(preset: any) {
+  let parsedPerms: Record<string, any> = {};
+  try {
+    parsedPerms = JSON.parse(preset.perms || '{}');
+  } catch {
+    parsedPerms = {};
+  }
+  return {
+    id: preset.id,
+    label: preset.label,
+    roleTitle: preset.roleTitle || '',
+    perms: parsedPerms,
+    sortOrder: preset.sortOrder || 0,
+    isSystem: Boolean(preset.isSystem),
+    isActive: preset.isActive !== false,
+  };
+}
+
+app.get('/api/role-presets', requireAuth, async (_req, res) => {
+  try {
+    const presets = await prisma.rolePreset.findMany({ orderBy: { sortOrder: 'asc' } });
+    res.json(presets.filter((p) => p.isActive !== false).map(formatRolePresetRecord));
+  } catch (error) {
+    // جدول ممکن است هنوز ساخته نشده باشد — خروجی خالی کافی است
+    res.json([]);
+  }
+});
+
+app.post('/api/role-presets', requireAuth, requirePerm('manageUsers'), async (req, res) => {
+  try {
+    const { label, roleTitle, perms } = req.body || {};
+    const cleanLabel = String(label || '').trim().slice(0, 120);
+    if (!cleanLabel) return res.status(400).json({ error: 'نام الگو الزامی است.' });
+    const payloadPerms =
+      perms && typeof perms === 'object' ? sanitizeUserPermissions(perms, true, false) : {};
+    const maxOrder = await prisma.rolePreset
+      .aggregate({ _max: { sortOrder: true } })
+      .catch(() => ({ _max: { sortOrder: 0 } } as any));
+    const created = await prisma.rolePreset.create({
+      data: {
+        label: cleanLabel,
+        roleTitle: String(roleTitle || cleanLabel).trim().slice(0, 120),
+        perms: JSON.stringify(payloadPerms),
+        sortOrder: Number(maxOrder?._max?.sortOrder || 0) + 1,
+        isSystem: false,
+      },
+    });
+    res.json(formatRolePresetRecord(created));
+  } catch (error) {
+    res.status(500).json({ error: 'خطا در ذخیره الگوی دسترسی', details: String(error) });
+  }
+});
+
+app.put('/api/role-presets/:id', requireAuth, requirePerm('manageUsers'), async (req, res) => {
+  try {
+    const existing = await prisma.rolePreset.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'الگوی دسترسی یافت نشد.' });
+    if (existing.isSystem) {
+      return res.status(400).json({ error: 'الگوهای پیش‌فرض سامانه قابل ویرایش نیستند.' });
+    }
+    const { label, roleTitle, perms } = req.body || {};
+    const data: any = {};
+    if (label !== undefined) {
+      const cleanLabel = String(label || '').trim().slice(0, 120);
+      if (!cleanLabel) return res.status(400).json({ error: 'نام الگو الزامی است.' });
+      data.label = cleanLabel;
+    }
+    if (roleTitle !== undefined) data.roleTitle = String(roleTitle || '').trim().slice(0, 120);
+    if (perms !== undefined && perms && typeof perms === 'object') {
+      data.perms = JSON.stringify(sanitizeUserPermissions(perms, true, false));
+    }
+    const updated = await prisma.rolePreset.update({ where: { id: req.params.id }, data });
+    res.json(formatRolePresetRecord(updated));
+  } catch (error) {
+    res.status(500).json({ error: 'خطا در ویرایش الگوی دسترسی', details: String(error) });
+  }
+});
+
+app.delete('/api/role-presets/:id', requireAuth, requirePerm('manageUsers'), async (req, res) => {
+  try {
+    const existing = await prisma.rolePreset.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'الگوی دسترسی یافت نشد.' });
+    if (existing.isSystem) {
+      return res.status(400).json({ error: 'الگوهای پیش‌فرض سامانه قابل حذف نیستند.' });
+    }
+    await prisma.rolePreset.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: 'خطا در حذف الگوی دسترسی', details: String(error) });
+  }
+});
+
 // 4. Beneficiary Requests
 app.get(
   '/api/requests',
@@ -2338,10 +2577,27 @@ app.get(
     'manageProgramBuilder',
     'viewFin'
   ),
-  async (_req, res) => {
+  async (req: AuthenticatedRequest, res) => {
     try {
+      const authUser = req.authUser;
+      const scope = getProgramVisibilityScopeServer(authUser);
+      const isReviewer =
+        userHasPerm(authUser, 'reviewProgramReports') || userHasPerm(authUser, 'decideProg');
+      let programWhere: any = undefined;
+      if (scope === 'OWN_ONLY' && !isReviewer) {
+        programWhere = {
+          OR: [
+            { ownerId: String(authUser?.id || '__none__') },
+            { ownerUsername: String(authUser?.username || '__none__') },
+          ],
+        };
+      } else if (scope === 'SELECTED' && !isReviewer) {
+        // فقط پروژه‌های دستچین‌شده؛ اگر هیچ پروژه‌ای انتخاب نشده باشد، فهرست خالی برمی‌گردد
+        programWhere = { id: { in: getAllowedProgramIdsServer(authUser) } };
+      }
       const [programs, groupedCounts] = await Promise.all([
         prisma.program.findMany({
+          where: programWhere,
           include: {
             logs: {
               orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }],
@@ -2464,6 +2720,9 @@ app.post('/api/programs', requireAuth, requirePerm('createProg'), async (req: Au
           loginPortalId: cleanPortalId,
           registrationFormIds: regFormsStr,
           notificationRules: notifRulesStr,
+          ownerId: req.authUser?.id ? String(req.authUser.id) : null,
+          ownerUsername: req.authUser?.username ? String(req.authUser.username) : null,
+          ownerName: req.authUser?.name || req.authUser?.username || null,
           status: 'PENDING',
           pipelineStage: initialStage.id,
           pipelineStages: pipelineStagesStr,
@@ -2542,6 +2801,7 @@ app.put(
         loginPortalId,
         registrationFormIds,
         notificationRules,
+        ownerUsername,
       } = req.body;
 
       const touchesDecisionFields =
@@ -2550,6 +2810,10 @@ app.put(
         pipelineStage !== undefined ||
         approvedDate !== undefined ||
         approvedBy !== undefined;
+
+      if (ownerUsername !== undefined && !userHasPerm(req.authUser, 'decideProg')) {
+        return res.status(403).json({ error: 'واگذاری مالکیت پروژه صرفاً توسط مدیر پروژه مجاز است.' });
+      }
 
       const touchesProgramDetails =
         progressPercent !== undefined ||
@@ -2566,6 +2830,14 @@ app.put(
         fieldSchema !== undefined ||
         loginPortalId !== undefined ||
         registrationFormIds !== undefined;
+
+      const targetProgram = await prisma.program.findUnique({ where: { id } });
+      if (!targetProgram) {
+        return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+      }
+      if (!canViewProgramRecord(req.authUser, targetProgram)) {
+        return res.status(403).json({ error: 'شما به این پروژه دسترسی ندارید.' });
+      }
 
       if (
         touchesDecisionFields &&
@@ -2651,6 +2923,23 @@ app.put(
             ? JSON.stringify(notificationRules)
             : '[]';
       }
+      // واگذاری مالکیت پروژه (اختیاری و فقط توسط مدیر): برای پروژه‌های قدیمی بدون مالک
+      if (ownerUsername !== undefined) {
+        const targetUsername = String(ownerUsername || '').trim();
+        if (!targetUsername) {
+          data.ownerId = null;
+          data.ownerUsername = null;
+          data.ownerName = null;
+        } else {
+          const ownerUser = await prisma.user.findFirst({ where: { username: targetUsername } });
+          if (!ownerUser) {
+            return res.status(400).json({ error: 'کاربر انتخاب‌شده برای مالکیت پروژه یافت نشد.' });
+          }
+          data.ownerId = String(ownerUser.id);
+          data.ownerUsername = ownerUser.username;
+          data.ownerName = ownerUser.name || ownerUser.username;
+        }
+      }
 
       const runUpdate = () =>
         prisma.program.update({
@@ -2698,6 +2987,13 @@ async function handleSubmitProgramReport(req: AuthenticatedRequest, res: express
     });
     if (!program) {
       return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+    }
+
+    // گرانولار: اگر کاربر فقط مجاز به فعالیت روی پروژه‌های خودش است، جلوی ثبت گزارش روی پروژه دیگران گرفته شود
+    if (!canOperateOnProgram(req.authUser, program)) {
+      return res
+        .status(403)
+        .json({ error: 'شما مجاز به ثبت گزارش تنها برای پروژه‌هایی هستید که خودتان ایجاد کرده‌اید.' });
     }
 
     const stages = parseProjectStages(program.pipelineStages, DEFAULT_PROJECT_STAGES);
@@ -2757,6 +3053,100 @@ async function handleSubmitProgramReport(req: AuthenticatedRequest, res: express
     res.status(500).json(formatServerError(error, 'خطا در ثبت گزارش روند پروژه'));
   }
 }
+
+/**
+ * ویرایش گزارش ثبت‌شده توسط خود کاربر، تا زمانی که مدیر آن را تایید/رد نکرده است.
+ * برای مدیرانی که دسترسی reviewProgramReports/decideProg دارند این محدودیت اعمال نمی‌شود.
+ */
+app.patch(
+  '/api/programs/:id/logs/:logId',
+  requireAuth,
+  requirePerm('submitProgramReport', 'createProg', 'reviewProgramReports', 'decideProg'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const programId = parseInt(req.params.id);
+      const logId = parseInt(req.params.logId);
+      if (Number.isNaN(programId) || Number.isNaN(logId)) {
+        return res.status(400).json({ error: 'شناسه پروژه یا گزارش نامعتبر است.' });
+      }
+
+      const program = await prisma.program.findUnique({ where: { id: programId } });
+      if (!program) return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+
+      const log = await prisma.programLog.findUnique({ where: { id: logId } });
+      if (!log || log.programId !== programId) {
+        return res.status(404).json({ error: 'گزارش مورد نظر در این پروژه یافت نشد.' });
+      }
+      if (log.entryType === 'STAGE_CHANGE') {
+        return res.status(400).json({ error: 'گزارش‌های تغییر مرحله قابل ویرایش نیستند.' });
+      }
+
+      const user = req.authUser;
+      const isManager = userHasPerm(user, 'reviewProgramReports') || userHasPerm(user, 'decideProg');
+      const isAuthor =
+        String(log.authorId || '') !== '' && String(log.authorId) === String(user?.id || '');
+      const reviewStatus = String(log.reviewStatus || 'PENDING').toUpperCase();
+
+      if (!isManager) {
+        if (!isAuthor) {
+          return res.status(403).json({ error: 'فقط ثبت‌کننده گزارش یا مدیر پروژه می‌تواند آن را ویرایش کند.' });
+        }
+        if (!canOperateOnProgram(user, program)) {
+          return res
+            .status(403)
+            .json({ error: 'شما اجازه ویرایش گزارش پروژه‌هایی که خودتان ایجاد نکرده‌اید را ندارید.' });
+        }
+        if (!userHasPerm(user, 'editOwnReportUntilApproved')) {
+          return res
+            .status(403)
+            .json({ error: 'شما مجوز ویرایش گزارش را ندارید. با مدیر سامانه تماس بگیرید.' });
+        }
+        if (reviewStatus === 'APPROVED') {
+          return res
+            .status(400)
+            .json({ error: 'این گزارش توسط مدیر تایید شده و دیگر قابل ویرایش نیست.' });
+        }
+        if (reviewStatus === 'REJECTED') {
+          return res
+            .status(400)
+            .json({ error: 'این گزارش رد شده است؛ لطفاً به‌جای ویرایش، گزارش جدید ثبت کنید.' });
+        }
+      }
+
+      const { note, date, time, progressPercent, attachments } = req.body || {};
+      const data: any = {};
+      if (note !== undefined) {
+        const cleanNote = String(note || '').trim();
+        if (!cleanNote) return res.status(400).json({ error: 'شرح گزارش نمی‌تواند خالی باشد.' });
+        data.note = cleanNote;
+      }
+      if (date !== undefined) data.date = String(date || '').trim() || log.date;
+      if (time !== undefined) data.time = String(time || '').trim();
+      if (attachments !== undefined) data.attachments = sanitizeProgramAttachments(attachments);
+      if (progressPercent !== undefined && progressPercent !== null && progressPercent !== '') {
+        const parsed = Math.min(100, Math.max(0, Math.round(Number(progressPercent))));
+        if (Number.isFinite(parsed)) data.progressPercent = parsed;
+      }
+
+      if (Object.keys(data).length === 0) {
+        return res.status(400).json({ error: 'هیچ تغییری برای ذخیره ارسال نشده است.' });
+      }
+
+      // ویرایش توسط کاربر عادی، گزارش را مجدداً در صف بررسی قرار می‌دهد
+      if (!isManager) {
+        data.reviewStatus = 'PENDING';
+        data.reviewedBy = null;
+        data.reviewedAt = null;
+      }
+
+      const updated = await prisma.programLog.update({ where: { id: logId }, data });
+      const fullProgram = await fetchFullProgramWithCount(programId);
+      res.json({ log: updated, program: fullProgram });
+    } catch (error) {
+      res.status(500).json(formatServerError(error, 'خطا در ویرایش گزارش'));
+    }
+  }
+);
 
 app.post(
   '/api/programs/:id/logs',
@@ -3261,6 +3651,10 @@ app.get(
       const program = await prisma.program.findUnique({ where: { id: programId } });
       if (!program) {
         return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+      }
+
+      if (!canViewProgramRecord((req as AuthenticatedRequest).authUser, program)) {
+        return res.status(403).json({ error: 'شما به شرکت‌کنندگان این پروژه دسترسی ندارید.' });
       }
 
       const formIds = parseRegistrationFormIds(program.registrationFormIds);
@@ -4924,7 +5318,8 @@ app.get(
     'manageUsers',
     'viewProg',
     'createProg',
-    'decideProg'
+    'decideProg',
+    'submitProgramReport'
   ),
   async (req: AuthenticatedRequest, res) => {
     try {
@@ -5216,7 +5611,7 @@ app.get('/api/forms/public/:slug/track/:code', async (req, res) => {
 app.get(
   '/api/forms/:id/submissions',
   requireAuth,
-  requirePerm('viewForms', 'manageForms', 'viewInbox', 'decideInbox', 'editInspectionStatus', 'editProposedBudget'),
+  requirePerm('viewForms', 'manageForms', 'viewInbox', 'decideInbox', 'editInspectionStatus', 'editProposedBudget', 'viewProg', 'createProg', 'submitProgramReport'),
   async (req: AuthenticatedRequest, res) => {
     try {
       if (!userCanAccessForm(req.authUser, req.params.id)) {

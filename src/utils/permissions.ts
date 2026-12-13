@@ -1,6 +1,11 @@
 import { StaffUser, UserPermissions } from '../types';
 
-export type PermissionKey = Exclude<keyof UserPermissions, 'formAccessScope' | 'allowedFormIds'>;
+export type PermissionScopeKey = 'formAccessScope' | 'programVisibilityScope';
+
+export type PermissionKey = Exclude<
+  keyof UserPermissions,
+  'formAccessScope' | 'allowedFormIds' | 'programVisibilityScope' | 'allowedProgramIds'
+>;
 
 export interface PermissionItemDef {
   key: PermissionKey;
@@ -241,6 +246,24 @@ export const PERMISSION_GROUPS: PermissionGroupDef[] = [
     ],
   },
   {
+    id: 'program_ownership',
+    title: 'مالکیت پروژه و گزارش‌های شخصی',
+    subtitle: 'تعیین کنید کاربر فقط پروژه‌های خودش را ببیند و گزارش‌ها را تا قبل از تایید ویرایش کند',
+    color: 'amber',
+    items: [
+      {
+        key: 'reportOwnProgramsOnly',
+        label: 'ثبت گزارش فقط روی پروژه‌های خود کاربر',
+        description: 'کاربر تنها می‌تواند برای پروژه‌هایی که خودش ایجاد کرده گزارش روند کار ثبت کند',
+      },
+      {
+        key: 'editOwnReportUntilApproved',
+        label: 'ویرایش گزارش شخصی تا قبل از تایید مدیر',
+        description: 'تا زمانی که گزارش در وضعیت «در انتظار بررسی» است، خود کاربر می‌تواند متن و پیوست‌های گزارشش را اصلاح کند',
+      },
+    ],
+  },
+  {
     id: 'admin',
     title: 'تنظیمات سامانه و مدیریت کاربران',
     subtitle: 'پیکربندی کل سامانه، لینک‌های ورود و مدیریت دسترسی کادر',
@@ -461,6 +484,69 @@ export function isMainAdmin(user?: StaffUser | null): boolean {
  * was created before granular keys were added (when a new key is `undefined`),
  * while strictly restricting `manageSmsTemplates` to admin or explicit grant.
  */
+export type ProgramVisibilityScope = 'ALL' | 'OWN_ONLY' | 'SELECTED';
+
+export function getProgramVisibilityScope(
+  user: StaffUser | null | undefined
+): ProgramVisibilityScope {
+  if (!user) return 'ALL';
+  if (user.username === 'admin') return 'ALL';
+  const scope = (user.perms || {}).programVisibilityScope;
+  if (scope === 'OWN_ONLY') return 'OWN_ONLY';
+  if (scope === 'SELECTED') return 'SELECTED';
+  return 'ALL';
+}
+
+/** شناسه پروژه‌های مجاز کاربر (وقتی دامنه SELECTED است) */
+export function getAllowedProgramIds(user: StaffUser | null | undefined): number[] {
+  if (!user) return [];
+  const raw = (user.perms || {}).allowedProgramIds;
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .map((x) => Number(x))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    )
+  );
+}
+
+/** آیا این پروژه متعلق به کاربر جاری است؟ (برای محدودسازی «فقط پروژه‌های خودم») */
+export function isProgramOwner(program: any, user: StaffUser | null | undefined): boolean {
+  if (!program || !user) return false;
+  const ownerId = program.ownerId ? String(program.ownerId) : '';
+  const ownerUsername = program.ownerUsername ? String(program.ownerUsername) : '';
+  if (ownerId && user.id && ownerId === String(user.id)) return true;
+  if (ownerUsername && user.username && ownerUsername.toLowerCase() === user.username.toLowerCase())
+    return true;
+  return false;
+}
+
+/** آیا کاربر به این پروژه دسترسی دارد؟ (هنگام OWN_ONLY، فقط پروژه‌های خودش) */
+export function canViewProgram(
+  program: any,
+  user: StaffUser | null | undefined
+): boolean {
+  if (!user) return false;
+  const scope = getProgramVisibilityScope(user);
+  if (scope === 'ALL') return true;
+  // مدیر و بازبین همیشه همه پروژه‌ها را می‌بینند
+  if (hasPermission(user, 'reviewProgramReports') || hasPermission(user, 'decideProg')) return true;
+  if (scope === 'OWN_ONLY') return isProgramOwner(program, user);
+  if (scope === 'SELECTED') return getAllowedProgramIds(user).includes(Number(program?.id));
+  return true;
+}
+
+/** آیا کاربر می‌تواند برای این پروژه گزارش ثبت/ویرایش کند؟ */
+export function canOperateOnProgram(
+  program: any,
+  user: StaffUser | null | undefined
+): boolean {
+  if (!user) return false;
+  if (!hasPermission(user, 'reportOwnProgramsOnly')) return true;
+  return isProgramOwner(program, user);
+}
+
 export function hasPermission(user: StaffUser | null | undefined, key: PermissionKey): boolean {
   if (!user) return false;
   if (user.username === 'admin') return true;
@@ -517,6 +603,10 @@ export function hasPermission(user: StaffUser | null | undefined, key: Permissio
       return Boolean(p.createProg || p.decideProg);
     case 'manageProgramBuilder':
       return Boolean(p.manageSettings || p.createProg || p.decideProg);
+    case 'reportOwnProgramsOnly':
+      return false;
+    case 'editOwnReportUntilApproved':
+      return false;
     case 'viewCalendar':
       return true;
     default:
@@ -573,6 +663,21 @@ export function normalizePermissionsForEdit(
     return acc;
   }, {} as UserPermissions);
   result.formAccessScope = perms?.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+  result.programVisibilityScope =
+    perms?.programVisibilityScope === 'OWN_ONLY'
+      ? 'OWN_ONLY'
+      : perms?.programVisibilityScope === 'SELECTED'
+      ? 'SELECTED'
+      : 'ALL';
+  result.allowedProgramIds = Array.isArray(perms?.allowedProgramIds)
+    ? Array.from(
+        new Set(
+          perms.allowedProgramIds
+            .map((x) => Number(x))
+            .filter((n) => Number.isFinite(n) && n > 0)
+        )
+      )
+    : [];
   result.allowedFormIds = Array.isArray(perms?.allowedFormIds)
     ? Array.from(new Set(perms.allowedFormIds.map((x) => String(x || '').trim()).filter(Boolean)))
     : [];
@@ -596,6 +701,22 @@ export function sanitizePermissionsPayload(
     }
   }
   out.formAccessScope = src.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+  out.programVisibilityScope =
+    src.programVisibilityScope === 'OWN_ONLY'
+      ? 'OWN_ONLY'
+      : src.programVisibilityScope === 'SELECTED'
+      ? 'SELECTED'
+      : 'ALL';
+  out.allowedProgramIds =
+    out.programVisibilityScope === 'SELECTED' && Array.isArray(src.allowedProgramIds)
+      ? Array.from(
+          new Set(
+            src.allowedProgramIds
+              .map((x: any) => Number(x))
+              .filter((n: number) => Number.isFinite(n) && n > 0)
+          )
+        )
+      : [];
   out.allowedFormIds =
     out.formAccessScope === 'SELECTED' && Array.isArray(src.allowedFormIds)
       ? Array.from(new Set(src.allowedFormIds.map((x) => String(x || '').trim()).filter(Boolean)))

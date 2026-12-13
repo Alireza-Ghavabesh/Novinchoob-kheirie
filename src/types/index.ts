@@ -113,6 +113,9 @@ export interface Program {
   progressPercent: number; // 0 to 100
   approvedDate?: string | null;
   approvedBy?: string | null;
+  ownerId?: string | null;
+  ownerUsername?: string | null;
+  ownerName?: string | null;
   customFields?: string | null;
   fieldSchema?: string | null;
   loginPortalId?: string | null;
@@ -193,6 +196,14 @@ export interface UserPermissions {
   submitProgramReport?: boolean;
   reviewProgramReports?: boolean;
   decideProg?: boolean;
+  // دامنه مشاهده پروژه‌ها: همه / فقط پروژه‌های خودم / فقط پروژه‌های انتخاب‌شده
+  programVisibilityScope?: 'ALL' | 'OWN_ONLY' | 'SELECTED';
+  // شناسه پروژه‌های مجاز (وقتی دامنه SELECTED است)
+  allowedProgramIds?: number[];
+  // اجازه ثبت گزارش فقط روی پروژه‌های خودش
+  reportOwnProgramsOnly?: boolean;
+  // اجازه ویرایش گزارش خودش تا زمانی که تایید نشده است
+  editOwnReportUntilApproved?: boolean;
   viewProjectParticipants?: boolean;
   manageProjectNotifications?: boolean;
   manageProgramBuilder?: boolean;
@@ -473,3 +484,13 @@ export interface BeneficiaryPortalFormItem {
   programTitle?: string | null;
 }
 
+
+export interface DynamicRolePreset {
+  id: string;
+  label: string;
+  roleTitle: string;
+  perms: UserPermissions;
+  sortOrder?: number;
+  isSystem?: boolean;
+  isActive?: boolean;
+}
