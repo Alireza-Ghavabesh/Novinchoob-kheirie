@@ -54,6 +54,8 @@ import {
   Check,
   ClipboardList,
   Clock,
+  Image as ImageIcon,
+  Film,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { hasPermission } from '../../utils/permissions';
@@ -69,6 +71,8 @@ import { ProgramFormBuilderSection } from './ProgramFormBuilderSection';
 import { ProjectParticipantsPanel } from './ProjectParticipantsPanel';
 import { ProjectStagesEditor } from './ProjectStagesEditor';
 import { ProjectWorkflowModal } from './ProjectWorkflowModal';
+import { MediaGallery } from '../MediaGallery';
+import { countByMediaKind } from '../../utils/media';
 import { parseRegistrationFormIds } from '../../utils/projectConditions';
 
 interface ProgramsTabProps {
@@ -593,6 +597,40 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     (l.reviewStatus || 'APPROVED') === 'PENDING'
                 ).length;
 
+                // Latest media attachments across report logs → preview strip on the card
+                const latestLogsWithMedia = [...(p.logs || [])]
+                  .filter((l) => l.entryType !== 'STAGE_CHANGE')
+                  .sort((a, b) => (Number(b.seqNumber) || 0) - (Number(a.seqNumber) || 0));
+                const cardMedia: Array<{
+                  fileUrl: string;
+                  fileName?: string;
+                  fileSize?: number;
+                  mimeType?: string;
+                }> = [];
+                for (const lg of latestLogsWithMedia) {
+                  let raw: any = lg.attachments;
+                  if (typeof raw === 'string' && raw.trim()) {
+                    try {
+                      raw = JSON.parse(raw);
+                    } catch {
+                      raw = [];
+                    }
+                  }
+                  if (!Array.isArray(raw)) continue;
+                  for (const att of raw) {
+                    if (!att || !att.fileUrl) continue;
+                    cardMedia.push({
+                      fileUrl: att.fileUrl,
+                      fileName: att.fileName,
+                      fileSize: att.fileSize,
+                      mimeType: att.mimeType,
+                    });
+                    if (cardMedia.length >= 6) break;
+                  }
+                  if (cardMedia.length >= 6) break;
+                }
+                const cardMediaTotals = countByMediaKind(cardMedia);
+
                 const customItems = parseSubmittedCustomFields(p.customFields);
                 const parsedInstance = parseProgramInstanceFieldSchema(p.fieldSchema);
                 const isCustomOnly = Boolean(parsedInstance.hideBuiltinFields);
@@ -835,6 +873,28 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {/* Latest Media Documentation Strip */}
+                    {cardMediaTotals.media > 0 && (
+                      <div
+                        className="rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 space-y-1.5"
+                        onClick={(ev) => ev.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                            <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                            مستندات تصویری و ویدیویی ({toPersianDigits(cardMediaTotals.media)})
+                          </span>
+                          {cardMediaTotals.videos > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-violet-800 bg-violet-50 border border-violet-200 rounded-full px-2 py-0.5">
+                              <Film className="w-3 h-3" />
+                              {toPersianDigits(cardMediaTotals.videos)} ویدیو
+                            </span>
+                          )}
+                        </div>
+                        <MediaGallery items={cardMedia} compact />
+                      </div>
+                    )}
 
                     {/* Bottom Actions */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">

@@ -952,6 +952,30 @@ app.post('/api/uploads', async (req, res) => {
   }
 });
 
+// Media extensions that must be streamed inline (gallery / slider playback needs Range support)
+const INLINE_MEDIA_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.ogg': 'video/ogg',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/ogg',
+};
+
 app.get('/api/uploads/:filename', (req, res) => {
   try {
     const safeName = path.basename(String(req.params.filename || ''));
@@ -963,12 +987,48 @@ app.get('/api/uploads/:filename', (req, res) => {
       return res.status(404).json({ error: 'فایل مورد نظر یافت نشد.' });
     }
     const ext = path.extname(safeName).toLowerCase();
-    const inlineSafe = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.pdf']);
+    const inlineMime = INLINE_MEDIA_MIME[ext] || '';
+    const isVideoOrAudio = inlineMime.startsWith('video/') || inlineMime.startsWith('audio/');
+    const totalSize = fs.statSync(filePath).size;
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Accept-Ranges', 'bytes');
+    if (inlineMime) res.setHeader('Content-Type', inlineMime);
+    res.setHeader(
+      'Cache-Control',
+      'private, max-age=86400'
+    );
     res.setHeader(
       'Content-Disposition',
-      inlineSafe.has(ext) ? `inline; filename="${safeName}"` : `attachment; filename="${safeName}"`
+      inlineMime ? `inline; filename="${safeName}"` : `attachment; filename="${safeName}"`
     );
+
+    // HTML5 <video> seeks via Range requests; without 206 responses some browsers
+    // refuse to play or jump. Stream media in byte ranges when requested.
+    if (isVideoOrAudio && req.headers.range && totalSize > 0) {
+      const range = String(req.headers.range);
+      const match = /bytes=(\d*)-(\d*)/.exec(range);
+      if (match) {
+        let start = match[1] ? parseInt(match[1], 10) : 0;
+        let end = match[2] ? parseInt(match[2], 10) : totalSize - 1;
+        if (Number.isNaN(start) || start < 0) start = 0;
+        if (Number.isNaN(end) || end >= totalSize) end = totalSize - 1;
+        if (start > end) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`);
+          return res.end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        const stream = fs.createReadStream(filePath, { start, end });
+        stream.on('error', () => {
+          if (!res.headersSent) res.status(500).end();
+          else res.end();
+        });
+        return stream.pipe(res);
+      }
+    }
+
     res.sendFile(filePath);
   } catch (error) {
     res.status(500).json({ error: 'خطا در دریافت فایل', details: String(error) });
