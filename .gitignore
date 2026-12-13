@@ -19,5 +19,8 @@ prisma/backups/
 prisma/uploads/*
 !prisma/uploads/.gitkeep
 
+# بکاپ‌های خودکار قبل از بیلد (دیتابیس + آپلودها) — هرگز کامیت نشوند
+backup/
+
 # Local Arena preview harness (gallery demo) — dev only, never shipped
 .arena-preview/
