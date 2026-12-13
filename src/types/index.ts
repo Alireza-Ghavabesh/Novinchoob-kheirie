@@ -196,8 +196,10 @@ export interface UserPermissions {
   submitProgramReport?: boolean;
   reviewProgramReports?: boolean;
   decideProg?: boolean;
-  // مالکیت پروژه (پویا): فقط پروژه‌هایی که خود کاربر ایجاد کرده است
-  programVisibilityScope?: 'ALL' | 'OWN_ONLY';
+  // دامنه مشاهده پروژه‌ها: همه / فقط پروژه‌های خودم / فقط پروژه‌های انتخاب‌شده
+  programVisibilityScope?: 'ALL' | 'OWN_ONLY' | 'SELECTED';
+  // شناسه پروژه‌های مجاز (وقتی دامنه SELECTED است)
+  allowedProgramIds?: number[];
   // اجازه ثبت گزارش فقط روی پروژه‌های خودش
   reportOwnProgramsOnly?: boolean;
   // اجازه ویرایش گزارش خودش تا زمانی که تایید نشده است

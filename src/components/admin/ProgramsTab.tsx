@@ -596,7 +596,18 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
           <div className="space-y-2.5">
             {filteredPrograms.length === 0 ? (
               <div className="py-12 px-4 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
-                {programs.length === 0 && getProgramVisibilityScope(currentUser) === 'OWN_ONLY' ? (
+                {programs.length === 0 && getProgramVisibilityScope(currentUser) === 'SELECTED' ? (
+                  <>
+                    <Shield className="w-8 h-8 text-amber-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-700">
+                      هنوز پروژه‌ای برای شما انتخاب نشده است
+                    </p>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      دسترسی شما به فهرست پروژه‌های مشخص‌شده محدود است؛ از مدیر سامانه بخواهید پروژه‌های
+                      موردنظر را در بخش «دسترسی‌ها» برای حساب شما فعال کند.
+                    </p>
+                  </>
+                ) : programs.length === 0 && getProgramVisibilityScope(currentUser) === 'OWN_ONLY' ? (
                   <>
                     <Layers className="w-8 h-8 text-emerald-300 mx-auto" />
                     <p className="text-sm font-bold text-slate-700">

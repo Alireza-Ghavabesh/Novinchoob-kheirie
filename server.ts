@@ -736,11 +736,26 @@ function userCanAccessForm(user: any, formId: string): boolean {
   return allowed.includes(normalizedTarget);
 }
 
-function userProgramScopeIsOwnOnly(user: any): boolean {
-  if (!user) return false;
-  if (user.username === 'admin') return false;
+function getProgramVisibilityScopeServer(user: any): 'ALL' | 'OWN_ONLY' | 'SELECTED' {
+  if (!user) return 'ALL';
+  if (user.username === 'admin') return 'ALL';
   const perms = (user.perms || {}) as Record<string, any>;
-  return perms.programVisibilityScope === 'OWN_ONLY';
+  if (perms.programVisibilityScope === 'OWN_ONLY') return 'OWN_ONLY';
+  if (perms.programVisibilityScope === 'SELECTED') return 'SELECTED';
+  return 'ALL';
+}
+
+function getAllowedProgramIdsServer(user: any): number[] {
+  if (!user) return [];
+  const perms = (user.perms || {}) as Record<string, any>;
+  if (!Array.isArray(perms.allowedProgramIds)) return [];
+  return Array.from(
+    new Set(
+      perms.allowedProgramIds
+        .map((x: any) => Number(x))
+        .filter((n: number) => Number.isFinite(n) && n > 0)
+    )
+  ) as number[];
 }
 
 function programOwnedByUser(program: any, user: any): boolean {
@@ -758,9 +773,12 @@ function programOwnedByUser(program: any, user: any): boolean {
 function canViewProgramRecord(user: any, program: any): boolean {
   if (!user) return false;
   if (user.username === 'admin') return true;
-  if (!userProgramScopeIsOwnOnly(user)) return true;
+  const scope = getProgramVisibilityScopeServer(user);
+  if (scope === 'ALL') return true;
   if (userHasPerm(user, 'reviewProgramReports') || userHasPerm(user, 'decideProg')) return true;
-  return programOwnedByUser(program, user);
+  if (scope === 'OWN_ONLY') return programOwnedByUser(program, user);
+  if (scope === 'SELECTED') return getAllowedProgramIdsServer(user).includes(Number(program?.id));
+  return true;
 }
 
 /** محدودسازی «ثبت گزارش/ویرایش» روی پروژه‌های خود کاربر */
@@ -780,11 +798,26 @@ function sanitizeUserPermissions(
   const out: Record<string, any> = {};
   for (const [key, val] of Object.entries(src)) {
     if (key === 'formAccessScope' || key === 'allowedFormIds') continue;
-    if (key === 'programVisibilityScope') continue;
+    if (key === 'programVisibilityScope' || key === 'allowedProgramIds') continue;
     if (key === 'manageSmsTemplates') continue;
     out[key] = Boolean(val);
   }
-  out.programVisibilityScope = src.programVisibilityScope === 'OWN_ONLY' ? 'OWN_ONLY' : 'ALL';
+  out.programVisibilityScope =
+    src.programVisibilityScope === 'OWN_ONLY'
+      ? 'OWN_ONLY'
+      : src.programVisibilityScope === 'SELECTED'
+      ? 'SELECTED'
+      : 'ALL';
+  out.allowedProgramIds =
+    out.programVisibilityScope === 'SELECTED' && Array.isArray(src.allowedProgramIds)
+      ? Array.from(
+          new Set(
+            src.allowedProgramIds
+              .map((x: any) => Number(x))
+              .filter((n: number) => Number.isFinite(n) && n > 0)
+          )
+        )
+      : [];
   out.manageSmsTemplates = canGrantSmsTemplates
     ? Boolean(src.manageSmsTemplates)
     : Boolean(existingSmsTemplates);
@@ -2547,17 +2580,24 @@ app.get(
   async (req: AuthenticatedRequest, res) => {
     try {
       const authUser = req.authUser;
-      const restrictToOwn = userProgramScopeIsOwnOnly(authUser);
+      const scope = getProgramVisibilityScopeServer(authUser);
+      const isReviewer =
+        userHasPerm(authUser, 'reviewProgramReports') || userHasPerm(authUser, 'decideProg');
+      let programWhere: any = undefined;
+      if (scope === 'OWN_ONLY' && !isReviewer) {
+        programWhere = {
+          OR: [
+            { ownerId: String(authUser?.id || '__none__') },
+            { ownerUsername: String(authUser?.username || '__none__') },
+          ],
+        };
+      } else if (scope === 'SELECTED' && !isReviewer) {
+        // فقط پروژه‌های دستچین‌شده؛ اگر هیچ پروژه‌ای انتخاب نشده باشد، فهرست خالی برمی‌گردد
+        programWhere = { id: { in: getAllowedProgramIdsServer(authUser) } };
+      }
       const [programs, groupedCounts] = await Promise.all([
         prisma.program.findMany({
-          where: restrictToOwn
-            ? {
-                OR: [
-                  { ownerId: String(authUser?.id || '__none__') },
-                  { ownerUsername: String(authUser?.username || '__none__') },
-                ],
-              }
-            : undefined,
+          where: programWhere,
           include: {
             logs: {
               orderBy: [{ seqNumber: 'asc' }, { id: 'asc' }],

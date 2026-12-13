@@ -6,6 +6,7 @@ import {
   UserPermissions,
   PasswordResetRecord,
   DynamicRolePreset,
+  Program,
 } from '../../types';
 import {
   UserPlus,
@@ -24,6 +25,7 @@ import {
   ClipboardList,
   FileText,
   Filter,
+  Layers,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import {
@@ -108,6 +110,7 @@ interface PermissionsMatrixEditorProps {
   isTargetMainAdmin?: boolean;
   availableForms: CustomForm[];
   publicFormTitle: string;
+  availablePrograms: Array<{ id: number; title: string; cat?: string }>;
 }
 
 const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
@@ -118,6 +121,7 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
   isTargetMainAdmin = false,
   availableForms,
   publicFormTitle,
+  availablePrograms = [],
 }) => {
   const [dynamicPresets, setDynamicPresets] = useState<DynamicRolePreset[]>([]);
   const [newPresetLabel, setNewPresetLabel] = useState('');
@@ -143,12 +147,46 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
   const formScope: 'ALL' | 'SELECTED' =
     !isTargetMainAdmin && perms.formAccessScope === 'SELECTED' ? 'SELECTED' : 'ALL';
   const selectedFormIds = Array.isArray(perms.allowedFormIds) ? perms.allowedFormIds : [];
-  const programScope: 'ALL' | 'OWN_ONLY' =
-    !isTargetMainAdmin && perms.programVisibilityScope === 'OWN_ONLY' ? 'OWN_ONLY' : 'ALL';
+  const rawProgramScope = perms.programVisibilityScope;
+  const programScope: 'ALL' | 'OWN_ONLY' | 'SELECTED' =
+    !isTargetMainAdmin && rawProgramScope === 'OWN_ONLY'
+      ? 'OWN_ONLY'
+      : !isTargetMainAdmin && rawProgramScope === 'SELECTED'
+      ? 'SELECTED'
+      : 'ALL';
+  const selectedProgramIds = Array.isArray(perms.allowedProgramIds)
+    ? perms.allowedProgramIds
+    : [];
 
-  const setProgramScope = (scope: 'ALL' | 'OWN_ONLY') => {
+  const setProgramScope = (scope: 'ALL' | 'OWN_ONLY' | 'SELECTED') => {
     if (isTargetMainAdmin) return;
-    onChange({ ...perms, programVisibilityScope: scope });
+    onChange({
+      ...perms,
+      programVisibilityScope: scope,
+      allowedProgramIds: scope === 'SELECTED' ? [...selectedProgramIds] : [],
+    });
+  };
+
+  const toggleProgramId = (programId: number) => {
+    if (isTargetMainAdmin) return;
+    const exists = selectedProgramIds.includes(programId);
+    const nextIds = exists
+      ? selectedProgramIds.filter((x) => x !== programId)
+      : [...selectedProgramIds, programId];
+    onChange({
+      ...perms,
+      programVisibilityScope: 'SELECTED',
+      allowedProgramIds: nextIds,
+    });
+  };
+
+  const selectAllProgramsInList = (selectAll: boolean) => {
+    if (isTargetMainAdmin) return;
+    onChange({
+      ...perms,
+      programVisibilityScope: 'SELECTED',
+      allowedProgramIds: selectAll ? availablePrograms.map((p) => p.id) : [],
+    });
   };
 
   const handleSaveCurrentAsPreset = async () => {
@@ -316,6 +354,8 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                     formAccessScope: formScope,
                     allowedFormIds: formScope === 'SELECTED' ? [...selectedFormIds] : [],
                     programVisibilityScope: programScope,
+                    allowedProgramIds:
+                      programScope === 'SELECTED' ? [...selectedProgramIds] : [],
                   };
                   if (onApplyPreset) {
                     onApplyPreset(preset.roleTitle, safePerms);
@@ -591,28 +631,32 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
         </div>
       )}
 
-      {/* Program Ownership Scope Card */}
+      {/* Program Visibility Scope Card — همان الگوی «فهرست فرم‌ها» */}
       {!isTargetMainAdmin && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50/30 overflow-hidden">
           <div className="px-4 py-3 bg-amber-50/90 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-amber-700 shrink-0" />
               <div>
-                <div className="font-extrabold text-xs text-amber-950 flex items-center gap-2">
-                  <span>دامنه مشاهده پروژه‌ها (طرح پروژه)</span>
+                <div className="font-extrabold text-xs text-amber-950 flex flex-wrap items-center gap-2">
+                  <span>دسترسی تفکیکی به فهرست پروژه‌ها (طرح پروژه)</span>
                   <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                    {programScope === 'ALL' ? 'همه پروژه‌ها' : 'فقط پروژه‌های خودم'}
+                    {programScope === 'ALL'
+                      ? 'همه پروژه‌ها'
+                      : programScope === 'OWN_ONLY'
+                      ? 'فقط پروژه‌های خودم'
+                      : `${toPersianDigits(selectedProgramIds.length)} پروژه مجاز`}
                   </span>
                 </div>
                 <p className="text-[10px] text-amber-700/80 mt-0.5">
-                  مشخص کنید این کاربر در تب «طرح پروژه» کدام پروژه‌ها را ببیند و روی کدام‌ها بتواند گزارش ثبت کند.
+                  مشخص کنید این کاربر در تب «طرح پروژه» دقیقاً فهرست کدام پروژه‌ها را ببیند و روی کدام‌ها بتواند گزارش ثبت کند.
                 </p>
               </div>
             </div>
           </div>
 
           <div className="p-3.5 space-y-3 bg-white">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
               <label
                 className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
                   programScope === 'ALL'
@@ -629,10 +673,10 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                 />
                 <div>
                   <span className="block text-[11px] font-extrabold text-slate-900">
-                    مشاهده همه پروژه‌های سامانه
+                    دسترسی به فهرست همه پروژه‌ها
                   </span>
                   <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
-                    فهرست کامل پروژه‌های تعریف‌شده برای این کاربر نمایش داده می‌شود.
+                    تمام پروژه‌های فعلی و آینده برای این کاربر نمایش داده می‌شود.
                   </span>
                 </div>
               </label>
@@ -640,7 +684,7 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
               <label
                 className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
                   programScope === 'OWN_ONLY'
-                    ? 'bg-amber-50/80 border-amber-400 shadow-2xs'
+                    ? 'bg-sky-50/80 border-sky-400 shadow-2xs'
                     : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -649,25 +693,128 @@ const PermissionsMatrixEditor: React.FC<PermissionsMatrixEditorProps> = ({
                   name="programVisibilityScope"
                   checked={programScope === 'OWN_ONLY'}
                   onChange={() => setProgramScope('OWN_ONLY')}
-                  className="mt-0.5 text-amber-600 focus:ring-amber-500"
+                  className="mt-0.5 text-sky-600 focus:ring-sky-500"
                 />
                 <div>
                   <span className="block text-[11px] font-extrabold text-slate-900">
                     فقط پروژه‌هایی که خودش ایجاد کرده
                   </span>
                   <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
-                    بقیه پروژه‌ها در فهرست این کاربر کاملاً مخفی می‌شوند (اعمال در سرور).
+                    بقیه پروژه‌ها کاملاً مخفی می‌شوند (اعمال در سرور).
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                  programScope === 'SELECTED'
+                    ? 'bg-amber-50/80 border-amber-400 shadow-2xs'
+                    : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="programVisibilityScope"
+                  checked={programScope === 'SELECTED'}
+                  onChange={() => setProgramScope('SELECTED')}
+                  className="mt-0.5 text-amber-600 focus:ring-amber-500"
+                />
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-900">
+                    فقط پروژه‌های انتخاب‌شده زیر
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                    دقیقاً هر پروژه‌ای را که تیک بزنید می‌بیند؛ بقیه مخفی می‌شوند.
                   </span>
                 </div>
               </label>
             </div>
 
             {programScope === 'OWN_ONLY' && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[10px] text-amber-900 leading-relaxed">
+              <div className="rounded-xl bg-sky-50 border border-sky-200 p-2.5 text-[10px] text-sky-900 leading-relaxed">
                 برای اینکه کاربر بتواند پروژه بسازد، تیک <strong>«تعریف پروژه جدید»</strong> را در گروه
                 «طرح‌ها و برنامه‌ها» فعال کنید. برای اجازه ثبت گزارش فقط روی پروژه‌های خودش، تیک
                 <strong> «ثبت گزارش فقط روی پروژه‌های خود کاربر»</strong> را در گروه
                 «مالکیت پروژه و گزارش‌های شخصی» بزنید.
+              </div>
+            )}
+
+            {programScope === 'SELECTED' && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    پروژه‌های مجاز برای این کاربر ({toPersianDigits(availablePrograms.length)} پروژه موجود):
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => selectAllProgramsInList(true)}
+                      className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      انتخاب همه پروژه‌ها
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectAllProgramsInList(false)}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      پاک‌کردن انتخاب
+                    </button>
+                  </div>
+                </div>
+
+                {availablePrograms.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    هنوز پروژه‌ای در سامانه تعریف نشده است. ابتدا از تب «طرح پروژه» یک پروژه بسازید و سپس اینجا انتخاب کنید.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {availablePrograms.map((pg) => {
+                      const checked = selectedProgramIds.includes(pg.id);
+                      return (
+                        <label
+                          key={pg.id}
+                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                            checked
+                              ? 'bg-amber-50/70 border-amber-300'
+                              : 'bg-slate-50/50 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleProgramId(pg.id)}
+                            className="mt-0.5 rounded text-amber-600 focus:ring-amber-500 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Layers className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              <span className="text-[11px] font-bold text-slate-900 truncate">
+                                {pg.title}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                              {pg.cat ? (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold">
+                                  {pg.cat}
+                                </span>
+                              ) : null}
+                              <span className="font-mono text-[9px] text-slate-400 dir-ltr">
+                                #{toPersianDigits(pg.id)}
+                              </span>
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectedProgramIds.length === 0 && (
+                  <p className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    هیچ پروژه‌ای انتخاب نشده است؛ در این حالت فهرست پروژه‌های این کاربر کاملاً خالی خواهد بود.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -765,6 +912,9 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [passwordResets, setPasswordResets] = useState<PasswordResetRecord[]>([]);
   const [availableForms, setAvailableForms] = useState<CustomForm[]>([]);
+  const [availablePrograms, setAvailablePrograms] = useState<
+    Array<{ id: number; title: string; cat?: string }>
+  >([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
 
@@ -807,14 +957,22 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [uList, rList, fList] = await Promise.all([
+      const [uList, rList, fList, pList] = await Promise.all([
         api.getUsers(),
         api.getPasswordResets().catch(() => [] as PasswordResetRecord[]),
         api.getForms('picker').catch(() => [] as CustomForm[]),
+        api.getPrograms().catch(() => [] as Program[]),
       ]);
       setUsers(uList);
       setPasswordResets(rList);
       setAvailableForms(Array.isArray(fList) ? fList : []);
+      setAvailablePrograms(
+        (Array.isArray(pList) ? pList : []).map((p) => ({
+          id: p.id,
+          title: p.title,
+          cat: p.cat,
+        }))
+      );
     } catch (err) {
       console.error(err);
     } finally {
@@ -834,6 +992,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
       formAccessScope: 'ALL',
       allowedFormIds: [],
       programVisibilityScope: 'ALL',
+      allowedProgramIds: [],
     });
     setCreateError('');
     setShowCreateModal(true);
@@ -972,6 +1131,33 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
           ) : (
             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
               فهرست همه فرم‌ها
+            </span>
+          )}
+          <span>•</span>
+          {normalized.programVisibilityScope === 'OWN_ONLY' ? (
+            <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200 font-bold">
+              پروژه‌ها: فقط پروژه‌های خودش
+            </span>
+          ) : normalized.programVisibilityScope === 'SELECTED' ? (
+            <span
+              className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 font-bold"
+              title={
+                (Array.isArray(normalized.allowedProgramIds) ? normalized.allowedProgramIds : [])
+                  .map((pid) => availablePrograms.find((ap) => ap.id === pid)?.title || `#${pid}`)
+                  .join(' • ') || 'هیچ پروژه‌ای انتخاب نشده'
+              }
+            >
+              پروژه‌ها: محدود به{' '}
+              {toPersianDigits(
+                Array.isArray(normalized.allowedProgramIds)
+                  ? normalized.allowedProgramIds.length
+                  : 0
+              )}{' '}
+              پروژه
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
+              فهرست همه پروژه‌ها
             </span>
           )}
         </div>
@@ -1313,6 +1499,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
                 }}
                 canGrantSmsTemplates={canGrantSmsTemplates}
                 availableForms={availableForms}
+                availablePrograms={availablePrograms}
                 publicFormTitle={publicFormTitle}
               />
 
@@ -1447,6 +1634,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, config }) => {
                 canGrantSmsTemplates={canGrantSmsTemplates}
                 isTargetMainAdmin={editingUser.username === 'admin'}
                 availableForms={availableForms}
+                availablePrograms={availablePrograms}
                 publicFormTitle={publicFormTitle}
               />
 
