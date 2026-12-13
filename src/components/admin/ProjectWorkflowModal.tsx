@@ -59,6 +59,8 @@ interface ProjectWorkflowModalProps {
   canEditStages: boolean;
   onClose: () => void;
   onProgramUpdated: (updated: Program) => void;
+  /** Render embedded inside the page (accordion) instead of a full-screen modal. */
+  inline?: boolean;
 }
 
 type TimelineFilter = 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'STAGE_CHANGE';
@@ -87,6 +89,7 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
   canEditStages,
   onClose,
   onProgramUpdated,
+  inline = false,
 }) => {
   const stages = useMemo(
     () => parseProjectStages(program.pipelineStages, defaultStages),
@@ -337,11 +340,16 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
     [program.customFields]
   );
 
-  return createPortal(
-    <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-white rounded-3xl max-w-4xl w-full shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
-        {/* Sticky Modal Header */}
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 bg-gradient-to-l from-emerald-50/70 via-white to-white flex items-start justify-between gap-3 shrink-0">
+  const panel = (
+    <div
+      className={
+        inline
+          ? 'bg-white rounded-2xl border border-slate-200 shadow-sm w-full flex flex-col overflow-hidden'
+          : 'bg-white rounded-3xl max-w-4xl w-full shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden'
+      }
+    >
+        {/* Header */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 bg-gradient-to-l from-emerald-50/70 via-white to-white flex items-start justify-between gap-3 shrink-0">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               {program.cat && (
@@ -361,8 +369,19 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
                 </span>
               )}
             </div>
-            <h3 className="text-base sm:text-lg font-black text-slate-900 leading-snug truncate">
-              پرونده و زنجیره روند پروژه: {program.title}
+            <h3
+              className={`font-black text-slate-900 leading-snug truncate ${
+                inline ? 'text-xs sm:text-sm text-slate-600 font-bold' : 'text-base sm:text-lg'
+              }`}
+            >
+              {inline ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <GitBranch className="w-3.5 h-3.5 text-emerald-600" />
+                  پرونده، روند اجرا و زنجیره گزارشات
+                </span>
+              ) : (
+                <>پرونده و زنجیره روند پروژه: {program.title}</>
+              )}
             </h3>
           </div>
 
@@ -370,13 +389,20 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition cursor-pointer shrink-0"
+            title={inline ? 'جمع کردن این ردیف' : 'بستن پنجره'}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+        {/* Body (scrolls internally in modal mode, flows in inline mode) */}
+        <div
+          className={
+            inline
+              ? 'p-4 sm:p-5 space-y-5'
+              : 'flex-1 overflow-y-auto p-5 sm:p-6 space-y-6'
+          }
+        >
           {actionSuccess && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
               <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1220,7 +1246,14 @@ export const ProjectWorkflowModal: React.FC<ProjectWorkflowModalProps> = ({
             )}
           </div>
         </div>
-      </div>
+    </div>
+  );
+
+  if (inline) return panel;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] !m-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+      {panel}
     </div>,
     document.body
   );
