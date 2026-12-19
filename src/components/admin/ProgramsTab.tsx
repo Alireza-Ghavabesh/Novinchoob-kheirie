@@ -10,6 +10,7 @@ import {
   StaffUser,
 } from '../../types';
 import {
+  formatToman,
   numberToPersianWords,
   toPersianDigits,
   getTodayShamsi,
@@ -89,6 +90,13 @@ interface ProgramsTabProps {
   onOpenFormBuilder?: () => void;
   onOpenPortalsTab?: () => void;
 }
+
+const PROGRAM_STATUS_LABELS: Record<Program['status'], string> = {
+  PENDING: 'در انتظار بررسی',
+  APPROVED: 'تأیید شده',
+  NEEDS_REVISION: 'نیازمند اصلاح',
+  REJECTED: 'رد شده',
+};
 
 export const ProgramsTab: React.FC<ProgramsTabProps> = ({
   programs,
@@ -603,7 +611,7 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                     <Layers className="w-3.5 h-3.5 text-emerald-600" />
                     فهرست پروژه‌ها ({toPersianDigits(filteredPrograms.length)})
                   </span>
-                  <span>روی هر ردیف کلیک کنید تا روند، گزارشات و مستندات آن کامل باز شود</span>
+                  <span>روی هر ردیف کلیک کنید تا مشخصات کامل، توضیحات، روند و گزارشات باز شود</span>
                 </div>
 
                 {filteredPrograms.map((p, rowIdx) => {
@@ -658,6 +666,52 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                   const linkedPortal = p.loginPortalId
                     ? portals.find((lp) => lp.id === p.loginPortalId) || null
                     : null;
+                  const linkedRegistrationForms = parseRegistrationFormIds(p.registrationFormIds)
+                    .map((formId) => forms.find((form) => String(form.id) === String(formId))?.title || formId)
+                    .filter(Boolean);
+                  const projectInfoRows = [
+                    { label: 'عنوان پروژه', value: p.title || 'ثبت نشده' },
+                    { label: b.catLabel || 'دسته‌بندی', value: p.cat || 'ثبت نشده' },
+                    {
+                      label: 'ثبت‌کننده / مالک',
+                      value: p.ownerName || p.ownerUsername || 'نامشخص',
+                    },
+                    {
+                      label: b.startDateLabel || 'تاریخ شروع',
+                      value: p.startDate ? toPersianDigits(p.startDate) : 'ثبت نشده',
+                    },
+                    {
+                      label: b.endDateLabel || 'تاریخ پایان',
+                      value: p.endDate ? toPersianDigits(p.endDate) : 'ثبت نشده',
+                    },
+                    {
+                      label: b.requestedBudgetLabel || 'بودجه پیشنهادی',
+                      value:
+                        p.requestedBudget > 0
+                          ? `${formatToman(p.requestedBudget)} تومان`
+                          : 'ثبت نشده',
+                    },
+                    {
+                      label: 'بودجه مصوب',
+                      value:
+                        p.approvedBudget > 0
+                          ? `${formatToman(p.approvedBudget)} تومان`
+                          : 'ثبت نشده',
+                    },
+                    {
+                      label: b.volunteersLabel || 'تعداد داوطلبان',
+                      value: p.volunteers > 0 ? toPersianDigits(p.volunteers) : 'ثبت نشده',
+                    },
+                    { label: 'وضعیت پروژه', value: PROGRAM_STATUS_LABELS[p.status] || p.status },
+                    { label: 'مرحله فعلی', value: currentStageObj?.title || 'ثبت نشده' },
+                    { label: 'پیشرفت', value: `${toPersianDigits(p.progressPercent || 0)}٪` },
+                    ...(linkedPortal
+                      ? [{ label: 'درگاه ورود', value: `/p/${linkedPortal.slug}` }]
+                      : []),
+                    ...(linkedRegistrationForms.length > 0
+                      ? [{ label: 'فرم‌های ثبت‌نام', value: linkedRegistrationForms.join('، ') }]
+                      : []),
+                  ];
 
                   return (
                     <div
@@ -728,6 +782,14 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                               </span>
                             )}
                           </div>
+                          {p.desc?.trim() && (
+                            <p className="mt-1.5 text-[10px] sm:text-[11px] leading-5 text-slate-600 line-clamp-2">
+                              <span className="font-bold text-slate-700">
+                                {b.descLabel || 'توضیحات پروژه'}:{' '}
+                              </span>
+                              {p.desc.trim()}
+                            </p>
+                          )}
                         </div>
 
                         {/* Progress + stage badge + chevron (actions on wide screens) */}
@@ -809,6 +871,48 @@ export const ProgramsTab: React.FC<ProgramsTabProps> = ({
                       {/* ── EXPANDED CONTENT ── */}
                       {isOpen && (
                         <div className="border-t border-emerald-100 bg-slate-50/40 p-2.5 sm:p-4 space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
+                          <section className="rounded-xl border border-emerald-200 bg-white p-3 sm:p-4 space-y-3">
+                            <div className="flex items-center gap-2 border-b border-emerald-100 pb-2">
+                              <ClipboardList className="w-4 h-4 text-emerald-700" />
+                              <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                                مشخصات کامل پروژه
+                              </h4>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                              {projectInfoRows.map((info) => (
+                                <div
+                                  key={info.label}
+                                  className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2"
+                                >
+                                  <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    {info.label}
+                                  </span>
+                                  <span className="block text-xs font-bold text-slate-900 whitespace-pre-wrap break-words">
+                                    {info.value}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2">
+                                <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  {b.rolesLabel || 'نقش‌ها / ترکیب تیم'}
+                                </span>
+                                <p className="text-xs font-semibold text-slate-800 whitespace-pre-wrap break-words">
+                                  {p.roles?.trim() || 'ثبت نشده'}
+                                </p>
+                              </div>
+                              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2">
+                                <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  {b.descLabel || 'توضیحات پروژه'}
+                                </span>
+                                <p className="text-xs font-semibold text-slate-800 whitespace-pre-wrap break-words leading-6">
+                                  {p.desc?.trim() || 'توضیحی ثبت نشده است.'}
+                                </p>
+                              </div>
+                            </div>
+                          </section>
+
                           {/* Media strip for quick scan */}
                           {mediaTotals.media > 0 && (
                             <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
