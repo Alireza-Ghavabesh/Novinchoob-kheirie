@@ -1,7 +1,7 @@
 import React from 'react';
-import { ExternalLink, FileText } from 'lucide-react';
-import { MergedFormFieldViewItem, formatBytesCompact } from '../../utils/publicFormConfig';
-import { formatToman, toEnglishDigits, toPersianDigits } from '../../utils/persian';
+import { MergedFormFieldViewItem } from '../../utils/publicFormConfig';
+import { formatToman, toEnglishDigits } from '../../utils/persian';
+import { MediaGallery } from '../MediaGallery';
 
 interface MergedFormFieldsViewProps {
   items: MergedFormFieldViewItem[];
@@ -92,53 +92,7 @@ export const MergedFormFieldsView: React.FC<MergedFormFieldsViewProps> = ({
               )
             ) : item.type === 'file' ? (
               item.files.length > 0 ? (
-                <div className="space-y-2 mt-1">
-                  {item.files.map((f, fIdx) => {
-                    const isImg = Boolean(
-                      f.mimeType?.startsWith('image/') ||
-                        /\.(jpg|jpeg|png|gif|webp)$/i.test(f.fileName || '')
-                    );
-                    return (
-                      <div
-                        key={`${f.fileUrl}-${fIdx}`}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-slate-200 p-2 rounded-lg"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {isImg ? (
-                            <img
-                              src={f.fileUrl}
-                              alt={f.fileName || item.label}
-                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                            />
-                          ) : (
-                            <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                              <FileText className="w-4 h-4" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <span className="font-bold text-slate-900 block truncate">
-                              {f.fileName || 'فایل پیوست'}
-                            </span>
-                            {f.fileSize ? (
-                              <span className="text-[10px] text-slate-500">
-                                {toPersianDigits(formatBytesCompact(f.fileSize))}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <a
-                          href={f.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-center"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>مشاهده / دانلود</span>
-                        </a>
-                      </div>
-                    );
-                  })}
-                </div>
+                <MediaGallery items={item.files} compact caption={item.label} className="mt-2" />
               ) : (
                 <span className="text-slate-400 font-medium">ثبت نشده</span>
               )

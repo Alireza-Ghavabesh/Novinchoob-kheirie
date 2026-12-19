@@ -116,6 +116,10 @@ export interface Program {
   ownerId?: string | null;
   ownerUsername?: string | null;
   ownerName?: string | null;
+  sentToManagement?: boolean;
+  sentToManagementAt?: string | null;
+  sentToManagementBy?: string | null;
+  managementNote?: string | null;
   customFields?: string | null;
   fieldSchema?: string | null;
   loginPortalId?: string | null;
@@ -428,6 +432,13 @@ export interface ManagementCartableResponse {
         printConfig?: import('../utils/publicFormConfig').FormPrintConfig;
         inspectionOptions?: string[];
       };
+    }
+  >;
+  programs?: Array<
+    Program & {
+      sentToManagementAt?: string | null;
+      sentToManagementBy?: string | null;
+      managementNote?: string | null;
     }
   >;
 }

@@ -192,6 +192,10 @@ async function ensureDatabaseSchema(): Promise<void> {
       { table: 'Program', column: 'ownerId', ddl: `ALTER TABLE "Program" ADD COLUMN "ownerId" TEXT` },
       { table: 'Program', column: 'ownerUsername', ddl: `ALTER TABLE "Program" ADD COLUMN "ownerUsername" TEXT` },
       { table: 'Program', column: 'ownerName', ddl: `ALTER TABLE "Program" ADD COLUMN "ownerName" TEXT` },
+      { table: 'Program', column: 'sentToManagement', ddl: `ALTER TABLE "Program" ADD COLUMN "sentToManagement" BOOLEAN NOT NULL DEFAULT false` },
+      { table: 'Program', column: 'sentToManagementAt', ddl: `ALTER TABLE "Program" ADD COLUMN "sentToManagementAt" DATETIME` },
+      { table: 'Program', column: 'sentToManagementBy', ddl: `ALTER TABLE "Program" ADD COLUMN "sentToManagementBy" TEXT` },
+      { table: 'Program', column: 'managementNote', ddl: `ALTER TABLE "Program" ADD COLUMN "managementNote" TEXT` },
       { table: 'ProgramLog', column: 'seqNumber', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "seqNumber" INTEGER NOT NULL DEFAULT 1` },
       { table: 'ProgramLog', column: 'entryType', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "entryType" TEXT NOT NULL DEFAULT 'WORK_REPORT'` },
       { table: 'ProgramLog', column: 'time', ddl: `ALTER TABLE "ProgramLog" ADD COLUMN "time" TEXT NOT NULL DEFAULT ''` },
@@ -6466,7 +6470,7 @@ app.get(
   requirePerm('viewManagementCartable', 'approveManagementCartable'),
   async (_req, res) => {
     try {
-      const [requests, submissions] = await Promise.all([
+      const [requests, submissions, programs] = await Promise.all([
         prisma.beneficiaryRequest.findMany({
           where: { sentToManagement: true },
           orderBy: [{ sentToManagementAt: 'desc' }, { id: 'desc' }],
@@ -6476,6 +6480,10 @@ app.get(
           include: { form: true, beneficiary: true },
           orderBy: [{ sentToManagementAt: 'desc' }, { id: 'desc' }],
         }),
+        prisma.program.findMany({
+          where: { sentToManagement: true },
+          orderBy: [{ sentToManagementAt: 'desc' }, { id: 'desc' }],
+        }).catch(() => [] as any[]),
       ]);
 
       const shapedSubmissions = submissions.map((s) => {
@@ -6497,7 +6505,7 @@ app.get(
         };
       });
 
-      res.json({ requests, submissions: shapedSubmissions });
+      res.json({ requests, submissions: shapedSubmissions, programs });
     } catch (error) {
       res.status(500).json({ error: 'خطا در دریافت اطلاعات کارتابل مدیریت', details: String(error) });
     }
@@ -6515,7 +6523,13 @@ app.post(
   ),
   async (req: AuthenticatedRequest, res) => {
     try {
-      const targetType = req.body?.targetType === 'SUBMISSION' ? 'SUBMISSION' : 'REQUEST';
+      const rawTargetType = String(req.body?.targetType || '').toUpperCase();
+      const targetType: 'REQUEST' | 'SUBMISSION' | 'PROGRAM' =
+        rawTargetType === 'SUBMISSION'
+          ? 'SUBMISSION'
+          : rawTargetType === 'PROGRAM'
+          ? 'PROGRAM'
+          : 'REQUEST';
       const id = Number(req.body?.id);
       const sent = req.body?.sent !== false;
       const managementNoteRaw = req.body?.managementNote;
@@ -6529,6 +6543,26 @@ app.post(
           : managementNoteRaw === null
           ? null
           : String(managementNoteRaw).trim().slice(0, 2000) || null;
+
+      if (targetType === 'PROGRAM') {
+        const program = await prisma.program.findUnique({ where: { id } });
+        if (!program) {
+          return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+        }
+        if (!canViewProgramRecord(req.authUser, program)) {
+          return res.status(403).json({ error: 'شما به این پروژه دسترسی ندارید.' });
+        }
+        const updatedProgram = await prisma.program.update({
+          where: { id },
+          data: {
+            sentToManagement: sent,
+            sentToManagementAt: sent ? new Date() : null,
+            sentToManagementBy: sent ? senderName : null,
+            ...(noteValue !== undefined ? { managementNote: noteValue } : {}),
+          },
+        });
+        return res.json({ targetType: 'PROGRAM', item: updatedProgram });
+      }
 
       if (targetType === 'REQUEST') {
         if (
@@ -6599,7 +6633,13 @@ app.post(
   requirePerm('approveManagementCartable', 'decideInbox'),
   async (req: AuthenticatedRequest, res) => {
     try {
-      const targetType = req.body?.targetType === 'SUBMISSION' ? 'SUBMISSION' : 'REQUEST';
+      const rawApproveType = String(req.body?.targetType || '').toUpperCase();
+      const targetType: 'REQUEST' | 'SUBMISSION' | 'PROGRAM' =
+        rawApproveType === 'SUBMISSION'
+          ? 'SUBMISSION'
+          : rawApproveType === 'PROGRAM'
+          ? 'PROGRAM'
+          : 'REQUEST';
       const id = Number(req.body?.id);
       const rawAmount = req.body?.approvedAmount;
       const status = req.body?.status;
@@ -6615,6 +6655,30 @@ app.post(
       }
       const approverName = req.authUser?.name || req.authUser?.username || 'مدیریت';
       const todayShamsi = getNowTehranShamsi().date;
+
+      if (targetType === 'PROGRAM') {
+        const program = await prisma.program.findUnique({ where: { id } });
+        if (!program) {
+          return res.status(404).json({ error: 'پروژه مورد نظر یافت نشد.' });
+        }
+        if (!canViewProgramRecord(req.authUser, program)) {
+          return res.status(403).json({ error: 'شما به این پروژه دسترسی ندارید.' });
+        }
+        const nextStatus = status !== undefined ? String(status) : parsedAmount > 0 ? 'APPROVED' : program.status;
+        const updatedProgram = await prisma.program.update({
+          where: { id },
+          data: {
+            approvedBudget: parsedAmount,
+            approvedDate: parsedAmount > 0 ? todayShamsi : program.approvedDate,
+            approvedBy: parsedAmount > 0 ? approverName : program.approvedBy,
+            status: nextStatus,
+            ...(managementNote !== undefined
+              ? { managementNote: managementNote === null ? null : String(managementNote).trim().slice(0, 2000) || null }
+              : {}),
+          },
+        });
+        return res.json({ targetType: 'PROGRAM', item: updatedProgram });
+      }
 
       if (targetType === 'REQUEST') {
         const existing = await prisma.beneficiaryRequest.findUnique({ where: { id } });

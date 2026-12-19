@@ -19,6 +19,7 @@ import {
   BeneficiaryRequest,
   CustomFormSubmission,
   ManagementCartableResponse,
+  Program,
   StaffUser,
 } from '../../types';
 import { api } from '../../services/api';
@@ -102,6 +103,29 @@ type UnifiedCartableItem =
       sentToManagementBy: string | null;
       createdAt: string;
       raw: CartableSubmissionItem;
+    }
+  | {
+      key: string;
+      targetType: 'PROGRAM';
+      id: number;
+      trackingCode: string;
+      formTitle: string;
+      applicantName: string;
+      applicantPhone: string;
+      applicantNid: string;
+      inspectionStatus: string;
+      proposedBudget: number | null;
+      proposedBudgetNote: string | null;
+      paymentType: string | null;
+      approvedAmount: number;
+      status: string;
+      statusLabel: string;
+      note: string | null;
+      managementNote: string | null;
+      sentToManagementAt: string | null;
+      sentToManagementBy: string | null;
+      createdAt: string;
+      raw: Program;
     };
 
 const PUBLIC_STATUS_LABELS: Record<string, string> = {
@@ -156,7 +180,9 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterMode, setFilterMode] = useState<'ALL' | 'AWAITING' | 'APPROVED' | 'PUBLIC' | 'CUSTOM'>('ALL');
+  const [filterMode, setFilterMode] = useState<
+    'ALL' | 'AWAITING' | 'APPROVED' | 'PUBLIC' | 'CUSTOM' | 'PROGRAM_FILTER'
+  >('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -180,6 +206,7 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
       setData({
         requests: Array.isArray(res.requests) ? res.requests : [],
         submissions: Array.isArray(res.submissions) ? res.submissions : [],
+        programs: Array.isArray(res.programs) ? res.programs : [],
       });
     } catch (err: any) {
       setErrorMsg(err.message || 'خطا در دریافت لیست پرونده‌های کارتابل مدیریت');
@@ -244,7 +271,32 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
       };
     });
 
-    return [...reqItems, ...subItems].sort((a, b) => {
+    const progItems: UnifiedCartableItem[] = ((data.programs || []) as Program[]).map((p) => ({
+      key: `PROGRAM-${p.id}`,
+      targetType: 'PROGRAM' as const,
+      id: p.id,
+      trackingCode: `PRG-${p.id}`,
+      formTitle: p.title,
+      applicantName: p.ownerName || p.ownerUsername || '—',
+      applicantPhone: '',
+      applicantNid: '',
+      inspectionStatus: '—',
+      proposedBudget:
+        typeof p.requestedBudget === 'number' && p.requestedBudget > 0 ? p.requestedBudget : null,
+      proposedBudgetNote: null,
+      paymentType: null,
+      approvedAmount: Number(p.approvedBudget || 0),
+      status: p.status,
+      statusLabel: PUBLIC_STATUS_LABELS[p.status] || p.status,
+      note: p.desc || null,
+      managementNote: p.managementNote ?? null,
+      sentToManagementAt: p.sentToManagementAt ?? null,
+      sentToManagementBy: p.sentToManagementBy ?? null,
+      createdAt: String((p as any).createdAt || ''),
+      raw: p,
+    }));
+
+    return [...reqItems, ...subItems, ...progItems].sort((a, b) => {
       const ta = new Date(a.sentToManagementAt || a.createdAt || 0).getTime();
       const tb = new Date(b.sentToManagementAt || b.createdAt || 0).getTime();
       return tb - ta;
@@ -280,6 +332,7 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
       if (filterMode === 'APPROVED' && item.approvedAmount <= 0) return false;
       if (filterMode === 'PUBLIC' && item.targetType !== 'REQUEST') return false;
       if (filterMode === 'CUSTOM' && item.targetType !== 'SUBMISSION') return false;
+      if (filterMode === 'PROGRAM_FILTER' && item.targetType !== 'PROGRAM') return false;
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
         const match =
@@ -345,6 +398,14 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
           ...prev,
           requests: prev.requests.map((r) => (r.id === updatedReq.id ? updatedReq : r)),
         }));
+      } else if (selectedItem.targetType === 'PROGRAM') {
+        const updatedProg = res.item as Program;
+        setData((prev) => ({
+          ...prev,
+          programs: (prev.programs || []).map((p) =>
+            p.id === updatedProg.id ? { ...p, ...updatedProg } : p
+          ),
+        }));
       } else {
         const updatedSub = res.item as CustomFormSubmission;
         setData((prev) => ({
@@ -380,6 +441,11 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
         setData((prev) => ({
           ...prev,
           requests: prev.requests.filter((r) => r.id !== selectedItem.id),
+        }));
+      } else if (selectedItem.targetType === 'PROGRAM') {
+        setData((prev) => ({
+          ...prev,
+          programs: (prev.programs || []).filter((p) => p.id !== selectedItem.id),
         }));
       } else {
         setData((prev) => ({
@@ -484,6 +550,7 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
             { id: 'APPROVED', label: 'مصوب‌شده' },
             { id: 'PUBLIC', label: 'فرم عمومی' },
             { id: 'CUSTOM', label: 'فرم‌های اختصاصی' },
+            { id: 'PROGRAM_FILTER', label: 'پروژه‌ها' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -547,6 +614,8 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
                         className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
                           item.targetType === 'REQUEST'
                             ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : item.targetType === 'PROGRAM'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
                             : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
                         }`}
                       >
@@ -816,6 +885,71 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
                       );
                     })()}
                   </div>
+                ) : selectedItem.targetType === 'PROGRAM' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-white border border-slate-200 rounded-2xl p-4">
+                      <div>
+                        <span className="text-slate-500 block">عنوان پروژه:</span>
+                        <span className="font-bold text-slate-900">{selectedItem.raw.title}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">دسته‌بندی:</span>
+                        <span className="font-bold text-slate-900">
+                          {selectedItem.raw.cat || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">وضعیت:</span>
+                        <span className="font-bold text-slate-900">{selectedItem.statusLabel}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">بودجه درخواستی:</span>
+                        <span className="font-bold font-mono text-slate-900">
+                          {formatToman(selectedItem.raw.requestedBudget || 0)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">بودجه مصوب:</span>
+                        <span className="font-bold font-mono text-emerald-800">
+                          {formatToman(selectedItem.raw.approvedBudget || 0)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">پیشرفت:</span>
+                        <span className="font-bold text-slate-900">
+                          {toPersianDigits(selectedItem.raw.progressPercent || 0)}٪
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">مالک / ثبت‌کننده:</span>
+                        <span className="font-bold text-slate-900">
+                          {selectedItem.raw.ownerName || selectedItem.raw.ownerUsername || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">تاریخ شروع:</span>
+                        <span className="font-bold text-slate-900">
+                          {selectedItem.raw.startDate
+                            ? toPersianDigits(selectedItem.raw.startDate)
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">تاریخ پایان:</span>
+                        <span className="font-bold text-slate-900">
+                          {selectedItem.raw.endDate
+                            ? toPersianDigits(selectedItem.raw.endDate)
+                            : '—'}
+                        </span>
+                      </div>
+                    </div>
+                    {selectedItem.raw.desc && (
+                      <div className="bg-white border border-slate-200 rounded-2xl p-4">
+                        <span className="text-slate-500 block mb-1">توضیحات پروژه:</span>
+                        <p className="text-slate-800 whitespace-pre-wrap">{selectedItem.raw.desc}</p>
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     {selectedItem.raw.beneficiary && (
@@ -973,6 +1107,11 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
                             formSchema.printConfig,
                             'حواله رسمی و برگ مصوبه کمیسیون مددکاری'
                           )
+                        : selectedItem.targetType === 'PROGRAM'
+                        ? parseFormPrintConfig(
+                            null,
+                            `برگ مشخصات پروژه ${selectedItem.formTitle}`
+                          )
                         : parseFormPrintConfig(
                             selectedItem.raw.formMeta?.printConfig,
                             `حواله رسمی و برگ مشخصات ${selectedItem.formTitle}`
@@ -1028,6 +1167,8 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
                   formSchema.printConfig,
                   'حواله رسمی و برگ مصوبه کمیسیون مددکاری'
                 )
+              : selectedItem.targetType === 'PROGRAM'
+              ? parseFormPrintConfig(null, `برگ مشخصات پروژه ${selectedItem.formTitle}`)
               : parseFormPrintConfig(
                   selectedItem.raw.formMeta?.printConfig,
                   `حواله رسمی و برگ مشخصات ${selectedItem.formTitle}`
@@ -1051,6 +1192,35 @@ export const ManagementCartableTab: React.FC<ManagementCartableTabProps> = ({
           rows={
             selectedItem.targetType === 'REQUEST'
               ? buildPublicRequestPrintableRows(selectedItem.raw, formSchema)
+              : selectedItem.targetType === 'PROGRAM'
+              ? [
+                  { id: 'prg-title', label: 'عنوان پروژه', value: selectedItem.raw.title },
+                  { id: 'prg-cat', label: 'دسته‌بندی', value: selectedItem.raw.cat || '—' },
+                  {
+                    id: 'prg-req',
+                    label: 'بودجه درخواستی',
+                    value: formatToman(selectedItem.raw.requestedBudget || 0),
+                  },
+                  {
+                    id: 'prg-app',
+                    label: 'بودجه مصوب',
+                    value: formatToman(selectedItem.raw.approvedBudget || 0),
+                  },
+                  {
+                    id: 'prg-owner',
+                    label: 'مالک / ثبت‌کننده',
+                    value:
+                      selectedItem.raw.ownerName || selectedItem.raw.ownerUsername || '—',
+                  },
+                  { id: 'prg-start', label: 'تاریخ شروع', value: selectedItem.raw.startDate || '—' },
+                  { id: 'prg-end', label: 'تاریخ پایان', value: selectedItem.raw.endDate || '—' },
+                  {
+                    id: 'prg-desc',
+                    label: 'توضیحات',
+                    value: selectedItem.raw.desc || '—',
+                    fullWidth: true,
+                  },
+                ]
               : buildCustomSubmissionPrintableRows(
                   selectedItem.raw.formMeta?.fields,
                   selectedItem.raw.data
